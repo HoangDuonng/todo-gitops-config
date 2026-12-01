@@ -9,4 +9,4 @@ taskService:
     tag: e7fc0ed90053d7b0f9dceb3549b8b6d369ebe57d
 todoFe:
   image:
-    tag: 2bb75d108cdde74e204dcc6c5343910d96403099
+    tag: b162ab385b13967dead9e216ac9989952b2b1acf
