@@ -55,7 +55,7 @@ authService:
     gin: 3100
     grpc: 3101
   image:
-    repository: axdl687u3fuw.ap-singapore-1.oci.oraclecloud.com/todo-dev/auth-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/auth-service
     tag: "latest"
   replicas: 3
   resources:
@@ -72,7 +72,7 @@ userService:
     gin: 3200
     grpc: 3201
   image:
-    repository: axdl687u3fuw.ap-singapore-1.oci.oraclecloud.com/todo-dev/profile-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/profile-service
     tag: "latest"
   replicas: 3
   resources:
@@ -88,7 +88,7 @@ taskService:
   servicePort:
     gin: 3300
   image:
-    repository: axdl687u3fuw.ap-singapore-1.oci.oraclecloud.com/todo-dev/task-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/task-service
     tag: "latest"
   replicas: 3
   resources:
@@ -118,7 +118,7 @@ todoFe:
   name: todo-fe
   servicePort: 80
   image:
-    repository: axdl687u3fuw.ap-singapore-1.oci.oraclecloud.com/todo-dev/todo-fe
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/todo-fe
     tag: "latest"
   replicas: 3
   resources:
