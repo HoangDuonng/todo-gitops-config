@@ -19,7 +19,7 @@ config:
 mysql:
   # false = use external Cloud SQL, in-cluster manifests are skipped but kept
   enabled: false
-  externalHost: "10.21.0.3"
+  externalHost: "10.0.1.163"
   name: mysql
   servicePort: 3306
   image:
@@ -55,7 +55,7 @@ authService:
     gin: 3100
     grpc: 3101
   image:
-    repository: asia-southeast1-docker.pkg.dev/todo-devops-500719/todo-repo-dev/auth-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/auth-service
     tag: "latest"
   replicas: 3
   resources:
@@ -72,7 +72,7 @@ userService:
     gin: 3200
     grpc: 3201
   image:
-    repository: asia-southeast1-docker.pkg.dev/todo-devops-500719/todo-repo-dev/profile-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/profile-service
     tag: "latest"
   replicas: 3
   resources:
@@ -88,7 +88,7 @@ taskService:
   servicePort:
     gin: 3300
   image:
-    repository: asia-southeast1-docker.pkg.dev/todo-devops-500719/todo-repo-dev/task-service
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/task-service
     tag: "latest"
   replicas: 3
   resources:
@@ -118,7 +118,7 @@ todoFe:
   name: todo-fe
   servicePort: 80
   image:
-    repository: asia-southeast1-docker.pkg.dev/todo-devops-500719/todo-repo-dev/todo-fe
+    repository: ap-singapore-1.ocir.io/axdl687u3fuw/todo-dev/todo-fe
     tag: "latest"
   replicas: 3
   resources:
