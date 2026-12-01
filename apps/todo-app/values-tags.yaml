@@ -1,6 +1,6 @@
 authService:
   image:
-    tag: 2bb75d108cdde74e204dcc6c5343910d96403099
+    tag: b162ab385b13967dead9e216ac9989952b2b1acf
 userService:
   image:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
