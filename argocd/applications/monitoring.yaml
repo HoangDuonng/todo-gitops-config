@@ -146,11 +146,11 @@ spec:
             workload: infrastructure
           resources:
             requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              cpu: 100m
+              cpu: 50m
               memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
 
   destination:
     server: "https://kubernetes.default.svc"
