@@ -6,7 +6,7 @@ userService:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
 taskService:
   image:
-    tag: e7fc0ed90053d7b0f9dceb3549b8b6d369ebe57d
+    tag: b162ab385b13967dead9e216ac9989952b2b1acf
 todoFe:
   image:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
