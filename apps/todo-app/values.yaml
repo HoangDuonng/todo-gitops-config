@@ -9,6 +9,18 @@ gitops:
   repoURL: https://github.com/HoangDuonng/todo-gitops-config.git
   username: HoangDuonng
   password: ""
+
+# OCI Vault / External Secrets. OCIDs and secret NAMES are not secret values;
+# the actual passwords live only in OCI Vault. See docs/OCI_VAULT_SETUP.md.
+oci:
+  region: "ap-singapore-1"
+  vault:
+    ocid: "ocid1.vault.oc1.ap-singapore-1.gzvraha5aagyy.abzwsljrx5lrsqlyuwyhxqmqsti27lmpcyluak4yorky7uiurtxu6pjieg4q"
+    secrets:
+      mysqlRootPassword: "mysql-root-password-dev"
+      jwtSecret: "jwt-secret-dev"
+      mysqlUsername: "mysql-username-dev"
+
 config:
   ginPortAuth: "3100"
   grpcPortAuth: "3101"
