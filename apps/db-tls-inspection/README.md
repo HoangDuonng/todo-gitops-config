@@ -22,6 +22,42 @@ not an exporter, SQL login, authenticated CA acquisition or TLS trust verdict.
 - Save public certificate evidence and pod status before TTL600s removes the
   completed Job/pod/logs. No private keys or credentials are requested or emitted.
 
+## Reproduce through the source of truth
+
+The shell program is embedded in `inspection.yaml` under the Job container's
+`args`; it is not installed manually on a node. The Application manifest in
+`argocd/applications/db-tls-inspection.yaml` points Argo at this directory.
+Keep these files in Git and let Argo own them; do not also apply them through
+Ansible or `kubectl apply`.
+
+For a cluster already bootstrapped with the root Application, merge the reviewed
+manifests, inspect the child Tree/Diff and obtain the observation approval above.
+Then use the child application's Sync action, or an authenticated Argo CLI:
+
+```sh
+argocd app sync platform-db-tls-inspection
+```
+
+Do not sync the whole root tree recursively just to run this inspector. To read
+the output while the Job/pod still exists, with the intended kubeconfig selected:
+
+```sh
+kubectl -n monitoring get job db-tls-inspector
+kubectl -n monitoring get pods -l app=db-tls-inspector -o wide
+kubectl -n monitoring logs job/db-tls-inspector -c inspect --timestamps
+```
+
+Save public logs before the TTL expires, outside the cluster. In Rancher, the
+Pod's Containers tab is a status table, not the log viewer; open the container's
+action menu to view logs. A completed container being not Ready is expected.
+After TTL deletion, use previously saved evidence instead of rerunning the Job
+solely to recover its old logs. Reruns need the gate below.
+
+This manifest targets this lab's DB IP and infra node label. For another cluster,
+review both the command's endpoint and NetworkPolicy CIDR, node labels, image
+architecture and namespace before syncing. It is a reusable inventory procedure,
+not a completed TLS trust configuration or exporter deployment.
+
 ## Rerun and cleanup
 
 After TTL removes the Job, Argo can show it missing/OutOfSync. This is expected;
