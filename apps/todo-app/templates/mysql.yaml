@@ -121,7 +121,7 @@ spec:
               command:
                 - sh
                 - -ec
-                - 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=TCP --host=127.0.0.1 --user=root --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/mysql/tls/ca.crt --batch --skip-column-names --execute="SELECT 1"'
+                - 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP --host=127.0.0.1 --user="$MYSQL_USER" --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/mysql/tls/ca.crt --batch --skip-column-names --execute="SELECT 1"'
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
