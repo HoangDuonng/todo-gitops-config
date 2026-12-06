@@ -29,22 +29,25 @@ config:
   ginPortTask: "3300"
 
 mysql:
-  # false = use external Cloud SQL, in-cluster manifests are skipped but kept
+  # Provision first, verify, then opt applications into the lab DB separately.
   enabled: false
+  useForApp: false
+  existingSecret: mysql-lab-credentials
+  storageClass: mysql-lab-retain
   externalHost: "10.0.1.163"
   name: mysql
   servicePort: 3306
   image:
     repository: mysql
-    tag: "8.0"
+    tag: "8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5"
   storageSize: 5Gi
   resources:
     requests:
-      cpu: 50m
-      memory: 256Mi
+      cpu: 500m
+      memory: 1Gi
     limits:
-      cpu: 250m
-      memory: 512Mi
+      cpu: "1"
+      memory: 1536Mi
 
 redis:
   name: redis
@@ -166,4 +169,3 @@ tempo:
 
 otel:
   exporterEndpoint: "tempo:4317"
-
