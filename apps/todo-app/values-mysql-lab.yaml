@@ -3,4 +3,4 @@
 # Stage 2: set useForApp=true only after DB/TLS/storage validation.
 mysql:
   enabled: true
-  useForApp: false
+  useForApp: true
