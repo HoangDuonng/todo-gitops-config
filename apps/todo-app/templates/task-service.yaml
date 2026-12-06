@@ -5,6 +5,12 @@ metadata:
 spec:
   revisionHistoryLimit: 5
   replicas: {{ .Values.taskService.replicas }}
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: {{ .Values.taskService.name }}
@@ -16,6 +22,7 @@ spec:
         {{- toYaml .Values.global.labels | nindent 8 }}
         {{- end }}
     spec:
+      terminationGracePeriodSeconds: 30
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -92,6 +99,10 @@ spec:
               value: {{ .Values.otel.exporterEndpoint | quote }}
           resources:
             {{- toYaml .Values.taskService.resources | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           {{- if and .Values.mysql.enabled .Values.mysql.useForApp }}
           volumeMounts:
             - name: mysql-ca

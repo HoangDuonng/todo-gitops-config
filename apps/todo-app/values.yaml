@@ -75,11 +75,11 @@ authService:
   replicas: 3
   resources:
     requests:
-      cpu: 5m
-      memory: 32Mi
+      cpu: 100m
+      memory: 128Mi
     limits:
-      cpu: 50m
-      memory: 64Mi
+      cpu: 500m
+      memory: 128Mi
 
 userService:
   name: user-service
@@ -92,11 +92,11 @@ userService:
   replicas: 3
   resources:
     requests:
-      cpu: 5m
-      memory: 32Mi
+      cpu: 100m
+      memory: 128Mi
     limits:
-      cpu: 50m
-      memory: 64Mi
+      cpu: 500m
+      memory: 128Mi
 
 taskService:
   name: task-service
@@ -108,11 +108,11 @@ taskService:
   replicas: 3
   resources:
     requests:
-      cpu: 5m
-      memory: 32Mi
+      cpu: 200m
+      memory: 128Mi
     limits:
-      cpu: 50m
-      memory: 64Mi
+      cpu: 500m
+      memory: 128Mi
 
 gateway:
   name: gateway
@@ -123,10 +123,10 @@ gateway:
   replicas: 3
   resources:
     requests:
-      cpu: 10m
-      memory: 64Mi
-    limits:
       cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
       memory: 128Mi
 
 todoFe:
@@ -138,11 +138,11 @@ todoFe:
   replicas: 3
   resources:
     requests:
-      cpu: 5m
-      memory: 16Mi
-    limits:
       cpu: 50m
-      memory: 32Mi
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 64Mi
 
 ingress:
   className: nginx
