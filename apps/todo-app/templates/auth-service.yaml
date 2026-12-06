@@ -70,12 +70,12 @@ spec:
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: app-secrets
-                  key: MYSQL_ROOT_PASSWORD
+                  name: {{ ternary .Values.mysql.existingSecret "app-secrets" (and .Values.mysql.enabled .Values.mysql.useForApp) }}
+                  key: {{ ternary "MYSQL_PASSWORD" "MYSQL_ROOT_PASSWORD" (and .Values.mysql.enabled .Values.mysql.useForApp) }}
             - name: MYSQL_USERNAME
               valueFrom:
                 secretKeyRef:
-                  name: app-secrets
+                  name: {{ ternary .Values.mysql.existingSecret "app-secrets" (and .Values.mysql.enabled .Values.mysql.useForApp) }}
                   key: MYSQL_USERNAME
             - name: JWT_SECRET
               valueFrom:
@@ -83,13 +83,23 @@ spec:
                   name: app-secrets
                   key: JWT_SECRET
             - name: DB_DSN
-              value: $(MYSQL_USERNAME):$(MYSQL_ROOT_PASSWORD)@tcp({{ include "todo-chart.mysqlHost" . }}:3306)/todo-auth?charset=utf8mb4&parseTime=True&loc=Local
+              value: $(MYSQL_USERNAME):$(MYSQL_ROOT_PASSWORD)@tcp({{ include "todo-chart.mysqlHost" . }}:3306)/todo-auth?charset=utf8mb4&parseTime=True&loc=Local{{ if and .Values.mysql.enabled .Values.mysql.useForApp }}&tls=true{{ end }}
+            {{- if and .Values.mysql.enabled .Values.mysql.useForApp }}
+            - name: SSL_CERT_FILE
+              value: /etc/mysql/ca/ca.crt
+            {{- end }}
             - name: OTEL_SERVICE_NAME
               value: {{ .Values.authService.name }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.exporterEndpoint | quote }}
           resources:
             {{- toYaml .Values.authService.resources | nindent 12 }}
+          {{- if and .Values.mysql.enabled .Values.mysql.useForApp }}
+          volumeMounts:
+            - name: mysql-ca
+              mountPath: /etc/mysql/ca
+              readOnly: true
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /ping
@@ -102,6 +112,15 @@ spec:
               port: 3100
             initialDelaySeconds: 15
             periodSeconds: 10
+      {{- if and .Values.mysql.enabled .Values.mysql.useForApp }}
+      volumes:
+        - name: mysql-ca
+          secret:
+            secretName: {{ .Values.mysql.name }}-lab-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service

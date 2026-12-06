@@ -51,10 +51,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
-MySQL host: in-cluster service when enabled, external Cloud SQL otherwise.
+MySQL host: keep the external endpoint until the lab DB is verified and opted in.
 */}}
 {{- define "todo-chart.mysqlHost" -}}
-{{- if .Values.mysql.enabled -}}
+{{- if and .Values.mysql.enabled .Values.mysql.useForApp -}}
 {{ .Values.mysql.name }}
 {{- else -}}
 {{ .Values.mysql.externalHost }}
