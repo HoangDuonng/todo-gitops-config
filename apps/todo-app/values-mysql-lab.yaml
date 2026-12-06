@@ -1,0 +1,6 @@
+# Temporary, empty lab DB. Not a restore of the suspended OCI MySQL instance.
+# Stage 1: provision while applications retain their external endpoint.
+# Stage 2: set useForApp=true only after DB/TLS/storage validation.
+mysql:
+  enabled: true
+  useForApp: true

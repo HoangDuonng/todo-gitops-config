@@ -1,0 +1,65 @@
+{{- if .Values.mysql.enabled }}
+# A dedicated namespaced lab CA, not the unverified CA of the suspended OCI DB.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Values.mysql.name }}-lab-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.mysql.name }}-lab-ca
+spec:
+  isCA: true
+  commonName: todo-mysql-lab-ca
+  secretName: {{ .Values.mysql.name }}-lab-ca
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - cert sign
+    - crl sign
+  issuerRef:
+    name: {{ .Values.mysql.name }}-lab-bootstrap
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Values.mysql.name }}-lab-ca
+spec:
+  ca:
+    secretName: {{ .Values.mysql.name }}-lab-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.mysql.name }}-lab-server
+spec:
+  secretName: {{ .Values.mysql.name }}-lab-tls
+  duration: 2160h
+  renewBefore: 360h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages:
+    - digital signature
+    - server auth
+  dnsNames:
+    - {{ .Values.mysql.name }}
+    - {{ .Values.mysql.name }}.{{ .Release.Namespace }}
+    - {{ .Values.mysql.name }}.{{ .Release.Namespace }}.svc
+    - {{ .Values.mysql.name }}.{{ .Release.Namespace }}.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  issuerRef:
+    name: {{ .Values.mysql.name }}-lab-ca
+    kind: Issuer
+{{- end }}

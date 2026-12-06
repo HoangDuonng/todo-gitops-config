@@ -1,22 +1,40 @@
 {{- if .Values.mysql.enabled }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.mysql.storageClass }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Values.mysql.name }}-init-configmap
 data:
+  # Tables and schema_migrations are owned by the migrations in the app images.
+  # Startup migrations require schema-scoped DDL; no global/admin privileges.
   data.sql: |
     CREATE DATABASE IF NOT EXISTS `todo-auth`;
     CREATE DATABASE IF NOT EXISTS `todo-task`;
     CREATE DATABASE IF NOT EXISTS `todo-user`;
+    GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON `todo-auth`.* TO 'todo_lab'@'%';
+    GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON `todo-task`.* TO 'todo_lab'@'%';
+    GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON `todo-user`.* TO 'todo_lab'@'%';
+    ALTER USER 'todo_lab'@'%' REQUIRE SSL;
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Values.mysql.name }}-pvc
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: {{ .Values.global.storageClass }}
+  storageClassName: {{ .Values.mysql.storageClass }}
   resources:
     requests:
       storage: {{ .Values.mysql.storageSize }}
@@ -40,20 +58,26 @@ spec:
         {{- toYaml .Values.global.labels | nindent 8 }}
         {{- end }}
     spec:
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: workload
-                    operator: In
-                    values:
-                      - infrastructure
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        workload: infrastructure
       containers:
         - name: {{ .Values.mysql.name }}
           image: "{{ .Values.mysql.image.repository }}:{{ .Values.mysql.image.tag }}"
           args:
-            - "--default-authentication-plugin=mysql_native_password"
+            - --innodb-buffer-pool-size=256M
+            - --max-connections=100
+            - --max-allowed-packet=16M
+            - --tmp-table-size=16M
+            - --temptable-max-ram=64M
+            - --require-secure-transport=ON
+            - --ssl-ca=/etc/mysql/tls/ca.crt
+            - --ssl-cert=/etc/mysql/tls/tls.crt
+            - --ssl-key=/etc/mysql/tls/tls.key
           ports:
             - containerPort: 3306
               name: mysql
@@ -61,28 +85,48 @@ spec:
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: app-secrets
+                  name: {{ .Values.mysql.existingSecret }}
                   key: MYSQL_ROOT_PASSWORD
+            # The official entrypoint otherwise defaults MYSQL_ROOT_HOST to %.
             - name: MYSQL_ROOT_HOST
-              value: "%"
+              value: localhost
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mysql.existingSecret }}
+                  key: MYSQL_USERNAME
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mysql.existingSecret }}
+                  key: MYSQL_PASSWORD
           resources:
             {{- toYaml .Values.mysql.resources | nindent 12 }}
           volumeMounts:
             - name: mysql-persistent-storage
               mountPath: /var/lib/mysql
             - name: mysql-initdb
-              mountPath: /docker-entrypoint-initdb.d/data.sql
-              subPath: data.sql
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: mysql-tls
+              mountPath: /etc/mysql/tls
+              readOnly: true
+          startupProbe:
+            tcpSocket:
+              port: mysql
+            periodSeconds: 5
+            failureThreshold: 120
           readinessProbe:
             exec:
-              command: ["mysqladmin", "ping", "-h", "localhost"]
-            initialDelaySeconds: 20
+              command:
+                - sh
+                - -ec
+                - 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --protocol=TCP --host=127.0.0.1 --user="$MYSQL_USER" --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/mysql/tls/ca.crt --batch --skip-column-names --execute="SELECT 1"'
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
-            exec:
-              command: ["mysqladmin", "ping", "-h", "localhost"]
-            initialDelaySeconds: 30
+            tcpSocket:
+              port: mysql
             periodSeconds: 20
             timeoutSeconds: 5
       volumes:
@@ -92,6 +136,9 @@ spec:
         - name: mysql-initdb
           configMap:
             name: {{ .Values.mysql.name }}-init-configmap
+        - name: mysql-tls
+          secret:
+            secretName: {{ .Values.mysql.name }}-lab-tls
 ---
 apiVersion: v1
 kind: Service
@@ -100,7 +147,8 @@ metadata:
 spec:
   ports:
     - port: {{ .Values.mysql.servicePort }}
-      targetPort: 3306
+      targetPort: mysql
+      name: mysql
   selector:
     app: {{ .Values.mysql.name }}
 {{- end }}
