@@ -65,6 +65,7 @@ spec:
           prometheusSpec:
             nodeSelector:
               workload: infrastructure
+            enableRemoteWriteReceiver: true
             retention: 15d
             resources:
               requests:

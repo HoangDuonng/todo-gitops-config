@@ -1,0 +1,118 @@
+import http from 'k6/http';
+import exec from 'k6/execution';
+import { check, fail } from 'k6';
+import { Counter, Gauge, Rate, Trend } from 'k6/metrics';
+
+// Smoke is local-only. Probe is a separately approved UI/safety check, not a baseline.
+const profile = __ENV.PROFILE || 'baseline';
+const smoke = profile === 'smoke';
+const small = profile !== 'baseline';
+if (!['baseline', 'probe', 'smoke'].includes(profile)) throw new Error('Unknown profile');
+if (!__ENV.BASE_URL || !__ENV.TEST_EMAIL || !__ENV.TEST_PASSWORD) throw new Error('Missing test configuration');
+if (!__ENV.RUN_ID || !__ENV.CONFIG_REVISION) throw new Error('Missing run provenance');
+const phases = smoke
+  ? [{ name: '10', from: 2, to: 2, seconds: 3 }]
+  : profile === 'probe' ? [{ name: 'probe', from: 2, to: 2, seconds: 60 }]
+  : [
+      { name: 'warmup', from: 10, to: 10, seconds: 60 },
+      { name: 'ramp50', from: 10, to: 50, seconds: 60 },
+      { name: '50', from: 50, to: 50, seconds: 120 },
+      { name: 'ramp100', from: 50, to: 100, seconds: 60 },
+      { name: '100', from: 100, to: 100, seconds: 120 },
+      { name: 'ramp200', from: 100, to: 200, seconds: 60 },
+      { name: '200', from: 200, to: 200, seconds: 120 },
+      { name: 'ramp400', from: 200, to: 400, seconds: 60 },
+      { name: '400', from: 400, to: 400, seconds: 120 },
+      { name: 'cooldown', from: 400, to: 0, seconds: 60 },
+    ];
+const plateaus = small ? [phases[0].name] : ['50', '100', '200', '400'];
+const latency = new Trend('list_latency', true);
+const failed = new Rate('list_failed');
+const started = new Counter('list_started');
+const completed = new Counter('list_completed');
+const scenarioStart = new Gauge('scenario_start_ms');
+const uiHeartbeat = new Gauge('lab_heartbeat');
+const thresholds = { dropped_iterations: ['count==0'] };
+for (const phase of plateaus) {
+  thresholds[`list_latency{phase:${phase}}`] = ['p(95)<300'];
+  thresholds[`list_failed{phase:${phase}}`] = ['rate<0.01'];
+}
+export const options = {
+  scenarios: {
+    list_tasks: {
+      executor: 'ramping-arrival-rate', startRate: small ? 2 : 10,
+      timeUnit: '1s', preAllocatedVUs: small ? 2 : 100, maxVUs: small ? 4 : 300,
+      stages: phases.map(p => ({ target: p.to, duration: `${p.seconds}s` })),
+      gracefulStop: '10s',
+    },
+  },
+  thresholds,
+  summaryTrendStats: ['avg', 'min', 'max', 'p(95)', 'p(99)'],
+  // No response bodies, tokens, passwords or per-task IDs in exported metrics.
+  systemTags: ['status', 'method', 'name', 'scenario', 'error_code'],
+  tags: { run_id: __ENV.RUN_ID, testid: __ENV.RUN_ID, profile },
+};
+
+function list(token, page) {
+  return http.get(`${__ENV.BASE_URL}/tasks/v1/tasks?page=${page}&limit=20&status=doing`, {
+    headers: { Authorization: `Bearer ${token}` }, timeout: '10s',
+    tags: { name: 'list_tasks' },
+  });
+}
+
+function validList(res) {
+  if (res.status !== 200) return false;
+  try {
+    const body = res.json();
+    return Array.isArray(body.data) && body.data.length === 20 && body.paging.total >= 45000;
+  } catch (_) { return false; }
+}
+
+export function setup() {
+  uiHeartbeat.add(Date.now() / 1000);
+  const login = http.post(`${__ENV.BASE_URL}/auth/v1/authenticate`,
+    JSON.stringify({ email: __ENV.TEST_EMAIL, password: __ENV.TEST_PASSWORD }),
+    { headers: { 'Content-Type': 'application/json' }, timeout: '10s', tags: { name: 'setup_login' } });
+  if (login.status !== 200) fail('Setup login failed (response withheld)');
+  let token, expires;
+  try {
+    token = login.json('data.access_token.token');
+    expires = login.json('data.access_token.expire_in');
+  } catch (_) { fail('Invalid login response (response withheld)'); }
+  if (typeof token !== 'string' || !token) fail('Missing access token');
+  const seconds = phases.reduce((s, p) => s + p.seconds, 0);
+  if (!(expires > seconds + 60)) fail('Token lifetime is too short for this run');
+  if (!validList(list(token, 1))) fail('Dataset/list preflight failed (response withheld)');
+  const start = new Date().toISOString();
+  console.log(JSON.stringify({ event: 'setup_verified', run_id: __ENV.RUN_ID,
+    revision: __ENV.CONFIG_REVISION, profile, at: start, phases }));
+  return { token };
+}
+
+export default function (data) {
+  uiHeartbeat.add(Date.now() / 1000);
+  // Tag by iteration dispatch time, not response completion. Boundary-crossing
+  // requests retain their original phase. Ramps are never plateau samples.
+  if (__ITER === 0) scenarioStart.add(exec.scenario.startTime);
+  let elapsed = (Date.now() - exec.scenario.startTime) / 1000;
+  let phase = 'drain';
+  for (const p of phases) {
+    if (elapsed < p.seconds) { phase = p.name; break; }
+    elapsed -= p.seconds;
+  }
+  const tags = { phase };
+  started.add(1, tags);
+  const res = list(data.token, 1 + exec.scenario.iterationInTest % 3);
+  const ok = validList(res);
+  latency.add(res.timings.duration, tags);
+  failed.add(!ok, tags);
+  completed.add(1, tags);
+  check(res, { 'list contract': () => ok }, tags);
+}
+
+export function handleSummary(data) {
+  return { [`${__ENV.RESULTS_DIR || '.'}/summary.json`]: JSON.stringify({
+    run_id: __ENV.RUN_ID, revision: __ENV.CONFIG_REVISION,
+    profile, phases, k6: data,
+  }, null, 2) };
+}

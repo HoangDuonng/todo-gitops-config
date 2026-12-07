@@ -1,0 +1,169 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql-lab-exporter
+spec:
+  replicas: 1
+  # Avoid two exporter pods/scrapes during an approved config rollout.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mysql-lab-exporter
+  template:
+    metadata:
+      labels:
+        app: mysql-lab-exporter
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        workload: infrastructure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: {{ .Values.image | quote }}
+          args:
+            - --config.my-cnf=/etc/exporter/my.cnf
+            - --collect.global_status
+            - --collect.global_variables
+            - --no-collect.slave_status
+            - --no-collect.info_schema.innodb_cmp
+            - --no-collect.info_schema.innodb_cmpmem
+            - --no-collect.info_schema.query_response_time
+            - --exporter.max_open_connections=2
+            - --exporter.query_timeout=5
+          ports:
+            - name: metrics
+              containerPort: 9104
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/exporter
+              readOnly: true
+            - name: ca
+              mountPath: /etc/mysql-ca
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            defaultMode: 0440
+        - name: ca
+          secret:
+            secretName: {{ .Values.caSecret }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-lab-exporter
+  labels:
+    app: mysql-lab-exporter
+spec:
+  selector:
+    app: mysql-lab-exporter
+  ports:
+    - name: metrics
+      port: 9104
+      targetPort: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mysql-lab-exporter
+  labels:
+    release: prometheus-monitoring
+spec:
+  selector:
+    matchLabels:
+      app: mysql-lab-exporter
+  endpoints:
+    - port: metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      relabelings:
+        - targetLabel: db_system
+          replacement: todo-mysql-lab
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mysql-lab-exporter
+spec:
+  podSelector:
+    matchLabels:
+      app: mysql-lab-exporter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9104
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mysql
+      ports:
+        - protocol: TCP
+          port: 3306
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Added path only; the existing namespace-wide allow-monitoring policy is
+# additive. This does NOT tighten that older policy or prove isolation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mysql-lab-observers
+spec:
+  podSelector:
+    matchLabels:
+      app: mysql
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: mysql-lab-exporter
+        - podSelector:
+            matchLabels:
+              app: loadtest-seed
+      ports:
+        - protocol: TCP
+          port: 3306

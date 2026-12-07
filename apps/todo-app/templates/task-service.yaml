@@ -97,6 +97,7 @@ spec:
               value: {{ .Values.taskService.name }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.exporterEndpoint | quote }}
+            {{- include "todo-chart.databasePoolEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.taskService.resources | nindent 12 }}
           lifecycle:

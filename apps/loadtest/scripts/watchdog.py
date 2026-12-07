@@ -1,0 +1,179 @@
+"""Read-only Prometheus safety gate. Only writes files shared with the k6 supervisor."""
+import json
+import math
+import os
+from pathlib import Path
+import time
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+
+class Unsafe(RuntimeError):
+    pass
+
+
+def request(base, path):
+    with urlopen(base + path, timeout=2) as response:
+        data = json.load(response)
+    if data.get('status') != 'success' or data.get('warnings'):
+        raise Unsafe('Prometheus query failed or returned warnings')
+    return data['data']
+
+
+def query(base, selector, max_age):
+    # An instant-query result timestamp is NOT the underlying scrape timestamp.
+    # Preserve the original metric name before timestamp() drops __name__.
+    values = f'label_replace(({selector}), "signal", "$1", "__name__", "(.*)")'
+    # `or` ignores metric names when matching; an extra label keeps age rows
+    # from being discarded as duplicates of their corresponding value rows.
+    ages = f'label_replace(time() - timestamp({values}), "sample_kind", "age", "", "")'
+    data = request(base, '/api/v1/query?' + urlencode({'query': f'{values} or {ages}'}))
+    if data.get('resultType') != 'vector':
+        raise Unsafe('Expected a vector')
+    rows, ages = [], {}
+    for row in data['result']:
+        labels = dict(row['metric'])
+        labels.pop('__name__', '')
+        kind = labels.pop('sample_kind', '')
+        key = tuple(sorted(labels.items()))
+        value = float(row['value'][1])
+        if not math.isfinite(value):
+            raise Unsafe('Non-finite safety metric')
+        if kind == 'age':
+            ages[key] = value
+        else:
+            rows.append((labels, value, key))
+    result = {}
+    for labels, value, key in rows:
+        age = ages.get(key)
+        if age is None or not 0 <= age <= max_age:
+            raise Unsafe('Missing/stale scrape timestamp')
+        result.setdefault(labels['signal'], []).append((labels, value, age))
+    return result
+
+
+def evaluate(nodes, resources, database, config):
+    def series(source, metric):
+        rows = source.get(metric, [])
+        if not rows:
+            raise Unsafe('Missing ' + metric)
+        return rows
+
+    expected = {n['name'] for n in config['nodes']}
+    if len(expected) != 5 or len(config['nodes']) != 5:
+        raise Unsafe('Explicit five-node inventory required')
+    if sorted(n['role'] for n in config['nodes']) != ['infra', 'master', 'worker', 'worker', 'worker']:
+        raise Unsafe('Expected one master, one infra and three workers')
+    if {r[0]['node'] for r in series(nodes, 'kube_node_info')} != expected:
+        raise Unsafe('Node inventory changed')
+    memory = series(nodes, 'node_memory_MemAvailable_bytes')
+    disk = [r for r in series(nodes, 'node_filesystem_avail_bytes')
+            if r[0].get('mountpoint') == '/' and r[0].get('fstype') not in ('tmpfs', 'overlay')]
+    conditions = series(nodes, 'kube_node_status_condition')
+    for node in config['nodes']:
+        floor = {'master': 2048, 'infra': 1024, 'worker': 768}[node['role']]
+        if node['minAvailableMiB'] < floor:
+            raise Unsafe('Node memory floor may not be lowered')
+        for rows, threshold, label in ((memory, node['minAvailableMiB'] * 2**20, 'RAM'),
+                                       (disk, 10 * 2**30, 'disk')):
+            matches = [r for r in rows if r[0].get('instance') == node['name']]
+            if not matches or any(r[1] < threshold for r in matches):
+                raise Unsafe(f'{node["name"]}: missing/low {label}')
+        for condition in ('Ready', 'MemoryPressure', 'DiskPressure', 'PIDPressure'):
+            matches = [r for r in conditions if r[0].get('node') == node['name']
+                       and r[0].get('condition') == condition and r[0].get('status') == 'true']
+            if len(matches) != 1 or matches[0][1] != (1 if condition == 'Ready' else 0):
+                raise Unsafe(node['name'] + ': unhealthy/missing ' + condition)
+    limits = {tuple(r[0].get(k, '') for k in ('namespace', 'pod', 'container')): r[1]
+              for r in series(resources, 'kube_pod_container_resource_limits')
+              if r[0].get('resource') == 'memory' and r[0].get('unit') == 'byte'}
+    inventory = {tuple(r[0].get(k, '') for k in ('namespace', 'pod', 'container'))
+                 for r in series(resources, 'kube_pod_container_info')}
+    if not limits:
+        raise Unsafe('Missing Kubernetes memory limits')
+    oom = {tuple(r[0].get(k, '') for k in ('namespace', 'pod', 'container')): r[1]
+           for r in series(resources, 'container_oom_events_total')}
+    for labels, used, _ in series(resources, 'container_memory_working_set_bytes'):
+        key = tuple(labels.get(k, '') for k in ('namespace', 'pod', 'container'))
+        if key not in inventory or key not in oom:
+            raise Unsafe('Missing container inventory/OOM signal')
+        # Fresh KSM inventory with no memory resource limit means unbounded.
+        # Such a container is protected only by node headroom, not a fake cap.
+        if limits.get(key, 0) > 0 and used >= .85 * limits[key]:
+            raise Unsafe('/'.join(key) + ': memory >=85% limit')
+    # Conservative: any visible OOM history blocks a run until explicitly investigated.
+    if any(r[1] > 0 for r in series(resources, 'container_oom_events_total')):
+        raise Unsafe('Container OOM event visible')
+    rows = series(database, 'mysql_up')
+    if len(rows) != 1 or rows[0][1] != 1:
+        raise Unsafe('MySQL telemetry unhealthy')
+    connected = series(database, 'mysql_global_status_threads_connected')
+    maximum = series(database, 'mysql_global_variables_max_connections')
+    if len(connected) != 1 or len(maximum) != 1 or maximum[0][1] <= 0:
+        raise Unsafe('Ambiguous DB connection budget')
+    if connected[0][1] > .8 * maximum[0][1]:
+        raise Unsafe('DB connections >80%')
+
+
+def atomic(path, text):
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(text, encoding='utf-8')
+    temporary.replace(path)
+
+
+def main():
+    config = json.loads(os.environ['SAFETY_CONFIG'])
+    base = os.environ['PROMETHEUS_URL'].rstrip('/')
+    control = Path(os.environ.get('CONTROL_DIR', '/control'))
+    results = Path(os.environ['RESULTS_DIR'])
+    ui_started = None
+    cpu_verified = False
+    previous_cpu = None
+    try:
+        flags = request(base, '/api/v1/status/flags')
+        if str(flags.get('web.enable-remote-write-receiver')).lower() != 'true':
+            raise Unsafe('Remote-write receiver not enabled')
+        while not (control / 'done').exists():
+            nodes = query(base, '{__name__=~"node_memory_MemAvailable_bytes|node_filesystem_avail_bytes|kube_node_status_condition|kube_node_info"}', 45)
+            resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|ingress-nginx|kube-system",container!="",container!="POD"}', 45)
+            database = query(base, '{__name__=~"mysql_up|mysql_global_status_threads_connected|mysql_global_variables_max_connections",db_system="todo-mysql-lab"}', 45)
+            evaluate(nodes, resources, database, config)
+            cpu = [r for r in resources.get('container_cpu_usage_seconds_total', [])
+                   if r[0].get('namespace') == 'todo-app' and r[0].get('pod') == 'mysql-0'
+                   and r[0].get('container') == 'mysql']
+            if len(cpu) != 1:
+                raise Unsafe('Missing/ambiguous MySQL CPU')
+            current_cpu = (time.time() - cpu[0][2], cpu[0][1])
+            if previous_cpu and current_cpu[0] - previous_cpu[0] >= 1:
+                cores = (current_cpu[1] - previous_cpu[1]) / (current_cpu[0] - previous_cpu[0])
+                if cores < 0 or cores > .8:
+                    raise Unsafe('MySQL CPU reset or >80% one core between scrapes')
+                cpu_verified = True
+            if not previous_cpu or current_cpu[0] - previous_cpu[0] >= 1:
+                previous_cpu = current_cpu
+            if (control / 'started').exists():
+                if ui_started is None:
+                    ui_started = time.monotonic()
+                ui = query(base, 'k6_lab_heartbeat{testid=' + json.dumps(os.environ['RUN_ID']) + '}', 30)
+                heartbeat = ui.get('k6_lab_heartbeat', [])
+                visible = len(heartbeat) == 1 and 0 <= time.time() - heartbeat[0][1] <= 30
+                if not visible and time.monotonic() - ui_started > 45:
+                    raise Unsafe('No fresh k6 UI heartbeat for this testid')
+            atomic(control / 'heartbeat', str(int(time.time())))
+            if cpu_verified:
+                atomic(control / 'ready', 'safe snapshot')
+            time.sleep(5)
+    except Exception as error:
+        # Do not include HTTP response bodies, URLs or credentials in stop evidence.
+        reason = str(error) if isinstance(error, Unsafe) else type(error).__name__
+        record = json.dumps({'event': 'safety_stop', 'reason': reason, 'at_epoch': time.time()})
+        atomic(control / 'stop', record)
+        if (control / 'initialized').exists() and results.is_dir():
+            atomic(results / 'safety-stop.json', record)
+        print(record, flush=True)
+        return 97
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

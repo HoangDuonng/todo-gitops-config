@@ -1,0 +1,68 @@
+{{- if .Values.results.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.results.claimName }}
+  namespace: loadtest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ .Values.results.storageClass }}
+  resources:
+    requests:
+      storage: 2Gi
+{{- end }}
+{{- if .Values.results.exportEnabled }}
+{{- if or (not .Values.results.enabled) .Values.seed.enabled .Values.run.enabled }}
+{{- fail "export requires results.enabled=true and both Jobs disabled" }}
+{{- end }}
+---
+# Approved, short-lived read-only retrieval after a run; no writer sidecar.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: loadtest-results-reader
+  namespace: loadtest
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 3600
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 12345
+    runAsGroup: 12345
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: reader
+      image: busybox:1.36.1
+      command: [sleep, "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 50m
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: results
+          mountPath: /results
+          readOnly: true
+  volumes:
+    - name: results
+      persistentVolumeClaim:
+        claimName: {{ .Values.results.claimName }}
+        readOnly: true
+{{- end }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: loadtest
+description: Approval-gated seed and read-only baseline for the MySQL lab
+type: application
+version: 0.1.0
+appVersion: 0.54.0

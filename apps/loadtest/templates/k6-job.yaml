@@ -1,0 +1,133 @@
+{{- if .Values.run.enabled }}
+{{- if or (not .Values.results.enabled) .Values.results.exportEnabled }}
+{{- fail "run requires results.enabled=true and results.exportEnabled=false" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,50}$" .Values.run.runId) }}
+{{- fail "run.runId must be a short DNS-safe, unique directory name" }}
+{{- end }}
+{{- if or (not .Values.run.uiConfirmed) (ne (len .Values.safety.nodes) 5) }}
+{{- fail "run requires explicit UI readiness and the five-node safety inventory" }}
+{{- end }}
+{{- if or (not (has .Values.run.profile (list "probe" "baseline"))) (and (eq .Values.run.profile "baseline") (not .Values.run.uiDataVerified)) }}
+{{- fail "use probe first; baseline requires user-confirmed UI data from that probe" }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.run.jobName }}
+  namespace: loadtest
+  annotations:
+    lab.todo/config-revision: {{ required "run.configRevision is required" .Values.run.configRevision | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1200
+  # Export the evidence before this TTL. Do not re-sync to recreate a TTL Job.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: k6-baseline
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        fsGroup: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          image: {{ .Values.run.image | quote }}
+          command: [sh, /scripts/run.sh]
+          env:
+            - name: K6_PROMETHEUS_RW_SERVER_URL
+              value: {{ printf "%s/api/v1/write" (trimSuffix "/" .Values.safety.prometheusUrl) | quote }}
+            - name: K6_PROMETHEUS_RW_TREND_STATS
+              value: "p(95),p(99),avg,min,max"
+            - name: K6_PROMETHEUS_RW_PUSH_INTERVAL
+              value: "5s"
+            - name: K6_PROMETHEUS_RW_STALE_MARKERS
+              value: "true"
+            - name: BASE_URL
+              value: {{ .Values.run.baseUrl | quote }}
+            - name: PROFILE
+              value: {{ .Values.run.profile | quote }}
+            - name: RUN_ID
+              value: {{ .Values.run.runId | quote }}
+            - name: CONFIG_REVISION
+              value: {{ .Values.run.configRevision | quote }}
+            - name: RESULTS_DIR
+              value: /results/{{ .Values.run.runId }}
+            - name: TEST_EMAIL
+              value: loadtest@example.com
+            - name: TEST_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.run.existingSecret }}
+                  key: password
+          resources:
+            {{- toYaml .Values.run.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: results
+              mountPath: /results
+            - name: tmp
+              mountPath: /tmp
+            - name: control
+              mountPath: /control
+        - name: watchdog
+          image: {{ .Values.safety.image | quote }}
+          command: [python, -B, /scripts/watchdog.py]
+          env:
+            - name: PROMETHEUS_URL
+              value: {{ .Values.safety.prometheusUrl | quote }}
+            - name: SAFETY_CONFIG
+              value: {{ dict "nodes" .Values.safety.nodes | toJson | quote }}
+            - name: RUN_ID
+              value: {{ .Values.run.runId | quote }}
+            - name: RESULTS_DIR
+              value: /results/{{ .Values.run.runId }}
+          resources:
+            {{- toYaml .Values.safety.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: control
+              mountPath: /control
+            - name: results
+              mountPath: /results
+      volumes:
+        - name: script
+          configMap:
+            name: loadtest-script
+        - name: results
+          persistentVolumeClaim:
+            claimName: {{ .Values.results.claimName }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: control
+          emptyDir:
+            sizeLimit: 1Mi
+{{- end }}

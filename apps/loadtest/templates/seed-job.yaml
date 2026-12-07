@@ -1,0 +1,72 @@
+{{- if .Values.seed.enabled }}
+{{- if .Values.run.enabled }}
+{{- fail "seed and load must be separately approved; do not enable both" }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.seed.jobName }}
+  namespace: todo-app
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: loadtest-seed
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        workload: infrastructure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: {{ .Values.seed.image | quote }}
+          command: [sh, -ec]
+          args:
+            - exec mysql --defaults-extra-file=/etc/seed/my.cnf --batch --skip-column-names < /sql/seed.sql
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/seed
+              readOnly: true
+            - name: ca
+              mountPath: /etc/mysql-ca
+              readOnly: true
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ .Values.seed.existingSecret }}
+            defaultMode: 0440
+        - name: ca
+          secret:
+            secretName: mysql-lab-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: sql
+          configMap:
+            name: loadtest-seed
+{{- end }}

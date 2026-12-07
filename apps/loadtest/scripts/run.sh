@@ -1,0 +1,55 @@
+#!/bin/sh
+# Two-container handshake: no load before a safe snapshot, stop on lost guard.
+set -u
+control=${CONTROL_DIR:-/control}
+mkdir "$RESULTS_DIR" || { touch "$control/done"; exit 1; }
+touch "$control/initialized"
+pid=''
+stopped=0
+interrupt() {
+  stopped=1
+  printf '%s\n' '{"event":"safety_stop","reason":"supervisor interrupted or guard lost"}' > "$RESULTS_DIR/supervisor-stop.json"
+  if [ -n "$pid" ]; then
+    kill -INT "$pid" 2>/dev/null || true
+  fi
+}
+trap interrupt INT TERM
+attempt=0
+while [ ! -f "$control/ready" ]; do
+  if [ -f "$control/stop" ] || [ "$attempt" -ge 60 ] || [ "$stopped" -ne 0 ]; then
+    interrupt
+    [ ! -f "$control/stop" ] || cp "$control/stop" "$RESULTS_DIR/safety-stop.json"
+    touch "$control/done"
+    exit 97
+  fi
+  sleep 1
+  attempt=$((attempt + 1))
+done
+touch "$control/started"
+k6 run --out "json=$RESULTS_DIR/samples.json" --out experimental-prometheus-rw /scripts/loadtest.js &
+pid=$!
+while kill -0 "$pid" 2>/dev/null; do
+  now=$(date +%s)
+  heartbeat=$(cat "$control/heartbeat" 2>/dev/null || echo 0)
+  case "$heartbeat" in ''|*[!0-9]*) heartbeat=0;; esac
+  if [ -f "$control/stop" ] || [ $((now - heartbeat)) -gt 15 ] || [ "$stopped" -ne 0 ]; then
+    interrupt
+    # Bound graceful shutdown: do not leave requests running after a stop.
+    count=0
+    while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 10 ]; do
+      sleep 1
+      count=$((count + 1))
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    break
+  fi
+  sleep 1
+done
+wait "$pid"
+status=$?
+printf '%s\n' "$status" > "$RESULTS_DIR/exit-code.txt"
+[ ! -f "$control/stop" ] || cp "$control/stop" "$RESULTS_DIR/safety-stop.json"
+touch "$control/done"
+if [ -f "$RESULTS_DIR/summary.json" ]; then cat "$RESULTS_DIR/summary.json"; fi
+if [ "$stopped" -ne 0 ]; then exit 97; fi
+exit "$status"

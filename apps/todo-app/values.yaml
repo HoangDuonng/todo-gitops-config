@@ -28,6 +28,14 @@ config:
   grpcPortUser: "3201"
   ginPortTask: "3300"
 
+# Off until values-step03.yaml is explicitly included after approval.
+databasePool:
+  enabled: false
+  logLevel: info
+  maxOpen: 6
+  maxIdle: 3
+  maxIdleSeconds: 3600
+
 mysql:
   # Provision first, verify, then opt applications into the lab DB separately.
   enabled: false
