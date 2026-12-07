@@ -1,0 +1,329 @@
+"""Local contract checks. Never loads kubeconfig or contacts the cluster."""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlencode, urlparse
+from urllib.request import urlopen
+
+import yaml
+
+APP = Path(__file__).resolve().parents[1]
+ROOT = APP.parents[1]
+NODES = [{'name': role + str(i), 'role': role, 'minAvailableMiB': floor}
+         for i, (role, floor) in enumerate([('master', 2048), ('infra', 1024),
+                                            ('worker', 768), ('worker', 768), ('worker', 768)])]
+
+
+def render(chart, *arguments):
+    return subprocess.run(['helm', 'template', 'test', str(chart), '-n',
+                           'todo-app' if chart.name != 'loadtest' else 'loadtest', *arguments],
+                          text=True, capture_output=True)
+
+
+class ManifestContracts(unittest.TestCase):
+    def test_default_is_disarmed_and_apps_are_manual(self):
+        result = render(APP)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([d['kind'] for d in yaml.safe_load_all(result.stdout) if d], ['ConfigMap', 'ConfigMap'])
+        for name in ('loadtest', 'mysql-lab-monitoring'):
+            app = yaml.safe_load((ROOT / 'argocd/applications' / f'{name}.yaml').read_text())
+            self.assertNotIn('automated', app['spec']['syncPolicy'])
+
+    def test_seed_run_export_exclusion_and_required_provenance(self):
+        for flags in (
+            ['--set', 'seed.enabled=true,run.enabled=true,results.enabled=true,run.configRevision=review'],
+            ['--set', 'run.enabled=true'],
+            ['--set', 'run.enabled=true,results.enabled=true'],
+            ['--set', 'results.exportEnabled=true'],
+            ['--set', 'results.enabled=true,results.exportEnabled=true,run.enabled=true,run.configRevision=review'],
+        ):
+            with self.subTest(flags=flags):
+                self.assertNotEqual(render(APP, *flags).returncode, 0)
+        for flags in ('seed.enabled=true', 'run.enabled=true,results.enabled=true,run.configRevision=review,run.uiConfirmed=true'):
+            result = render(APP, '--set', flags, '--set-json', 'safety.nodes=' + json.dumps(NODES))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            jobs = [d for d in yaml.safe_load_all(result.stdout) if d and d['kind'] == 'Job']
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(jobs[0]['spec']['backoffLimit'], 0)
+            self.assertNotIn('argocd.argoproj.io/hook', jobs[0]['metadata'].get('annotations', {}))
+        flags = 'run.enabled=true,results.enabled=true,run.configRevision=review,run.uiConfirmed=true,run.profile=baseline'
+        self.assertNotEqual(render(APP, '--set', flags, '--set-json', 'safety.nodes=' + json.dumps(NODES)).returncode, 0)
+        approved = render(APP, '--set', flags + ',run.uiDataVerified=true', '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+
+    def test_pool_opt_in_preserves_three_replicas_and_rejects_trace(self):
+        chart = ROOT / 'apps/todo-app'
+        common = ['-f', str(chart / 'values-mysql-lab.yaml')]
+        base = render(chart, *common)
+        candidate = render(chart, *common, '-f', str(chart / 'values-step03.yaml'))
+        self.assertEqual(candidate.returncode, 0, candidate.stderr)
+        for result, enabled in ((base, False), (candidate, True)):
+            for doc in yaml.safe_load_all(result.stdout):
+                if not doc or doc['kind'] != 'Deployment' or doc['metadata']['name'] not in ('auth-service', 'user-service', 'task-service'):
+                    continue
+                self.assertEqual(doc['spec']['replicas'], 3)
+                env = {v['name']: v.get('value') for v in doc['spec']['template']['spec']['containers'][0]['env']}
+                self.assertEqual('DB_MAX_CONN' in env, enabled)
+                if enabled:
+                    self.assertEqual((env['LOG_LEVEL'], env['DB_MAX_CONN'], env['DB_MAX_IDE_CONN']), ('info', '6', '3'))
+        self.assertNotEqual(render(chart, '--set', 'databasePool.enabled=true,databasePool.logLevel=trace').returncode, 0)
+
+
+class PlateauReport(unittest.TestCase):
+    def test_boundary_samples_drops_partial_and_exit_code(self):
+        spec = importlib.util.spec_from_file_location('report', APP / 'summarize-run.py')
+        report = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(report)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            metadata = {'run_id': 'fixture', 'revision': 'fixture-only', 'profile': 'baseline', 'phases': [
+                {'name': '50', 'to': 50, 'seconds': 2}, {'name': '100', 'to': 100, 'seconds': 2},
+                {'name': '200', 'to': 200, 'seconds': 2}]}
+            (path / 'summary.json').write_text(json.dumps(metadata))
+            (path / 'exit-code.txt').write_text('99')
+            records = []
+
+            def point(metric, time, value, **tags):
+                records.append({'type': 'Point', 'metric': metric, 'data': {
+                    'time': datetime.fromtimestamp(1700000000 + time, timezone.utc).isoformat(),
+                    'value': value, 'tags': tags}})
+
+            point('scenario_start_ms', 0, 1700000000000)
+            for duration in (10, 30, 90):
+                point('list_latency', 2.01, duration, phase='50')  # Dispatch cohort, despite finishing after boundary.
+                point('list_failed', 2.01, 0, phase='50')
+            point('list_started', 1, 3, phase='50')
+            point('list_completed', 1, 1, phase='50')
+            point('list_completed', 2, 2, phase='50')  # Exact boundary belongs to second throughput window.
+            point('dropped_iterations', 2, 7, scenario='list_tasks')
+            point('list_latency', 3, 1000, phase='100')
+            point('list_failed', 3, 1, phase='100')
+            point('list_completed', 4.1, 1, phase='100')
+            (path / 'samples.json').write_text('\n'.join(json.dumps(r) for r in records))
+            result = report.summarize(path)
+            first, second, partial = result['plateaus']
+            self.assertEqual(result['k6_exit_code'], 99)
+            self.assertEqual(first['achieved_rps'], .5)
+            self.assertEqual(first['p95_ms_dispatch_cohort'], 84)
+            self.assertEqual(first['p99_ms_dispatch_cohort'], 88.8)
+            self.assertEqual(second['dropped_iterations'], 7)
+            self.assertEqual(second['slo'], 'FAIL-SLO')
+            self.assertEqual(partial['slo'], 'NOT_ASSESSED')
+            self.assertIsNone(partial['achieved_rps'])
+            self.assertIn('UNASSESSED', result['quality'])
+            (path / 'supervisor-stop.json').write_text('{"reason":"guard lost"}')
+            (path / 'exit-code.txt').write_text('0')  # Even clean k6 exit cannot erase a safety stop.
+            self.assertIn('INVALID', report.summarize(path)['quality'])
+
+
+class SafetyContract(unittest.TestCase):
+    @unittest.skipUnless(Path('C:/Program Files/Git/bin/bash.exe').exists() or shutil.which('sh'), 'Requires POSIX shell')
+    def test_supervisor_no_start_guard_loss_and_original_exit(self):
+        shell = 'C:/Program Files/Git/bin/bash.exe' if os.name == 'nt' else shutil.which('sh')
+        for mode in ('blocked', 'guard-lost', 'stop-during', 'exit99'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                control = root / 'control'
+                control.mkdir()
+                binary = root / 'bin'
+                binary.mkdir()
+                fake = binary / 'k6'
+                fake.write_text('#!/bin/sh\ntouch "$CONTROL_DIR/fake-started"\n'
+                                + ('echo 0 > "$CONTROL_DIR/heartbeat"\n' if mode == 'guard-lost' else '')
+                                + ('echo \'{"reason":"low RAM"}\' > "$CONTROL_DIR/stop"\n' if mode == 'stop-during' else '')
+                                + ('exit 99\n' if mode == 'exit99' else 'exec sleep 60\n'))
+                fake.chmod(0o755)
+                if mode == 'blocked':
+                    (control / 'stop').write_text('{"reason":"low RAM"}')
+                else:
+                    (control / 'ready').touch()
+                    (control / 'heartbeat').write_text(str(int(time.time())))
+                env = dict(os.environ, CONTROL_DIR=control.as_posix(), RESULTS_DIR=(root / 'results').as_posix())
+                result = subprocess.run([shell, '-c', 'export PATH="$(cd "$1" && pwd):$PATH"; exec sh "$2"', '--',
+                                         binary.as_posix(), (APP / 'scripts/run.sh').as_posix()],
+                                        env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 99 if mode == 'exit99' else 97, result.stdout + result.stderr)
+                self.assertEqual((control / 'fake-started').exists(), mode != 'blocked')
+                self.assertTrue((control / 'done').exists())
+                if mode == 'exit99':
+                    self.assertEqual((root / 'results/exit-code.txt').read_text().strip(), '99')
+                else:
+                    self.assertTrue((root / 'results/supervisor-stop.json').exists())
+
+    def test_gate_stop_and_stale_data_over_http(self):
+        # Test the watchdog process's external contract, not its helper calls.
+        state = {'fault': None, 'ready': False}
+
+        def point(metric, value, **labels):
+            labels = dict(labels, signal=metric)
+            return [
+                {'metric': dict(labels, __name__=metric), 'value': [time.time(), str(value)]},
+                {'metric': dict(labels, sample_kind='age'), 'value': [time.time(), '46' if state['fault'] == 'stale' else '1']},
+            ]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                rows = []
+                if 'status/flags' in self.path:
+                    data = {'web.enable-remote-write-receiver': 'true'}
+                elif 'node_memory' in self.path:
+                    for node in NODES:
+                        free = node['minAvailableMiB'] * 2**20
+                        if node['role'] == 'worker' and state['fault'] == 'low-ram':
+                            free -= 1  # One byte below boundary, all other nodes healthy.
+                        rows += point('kube_node_info', 1, node=node['name'])
+                        rows += point('node_memory_MemAvailable_bytes', free, instance=node['name'])
+                        rows += point('node_filesystem_avail_bytes', 11 * 2**30, instance=node['name'], mountpoint='/', fstype='ext4')
+                        for condition in ('Ready', 'MemoryPressure', 'DiskPressure', 'PIDPressure'):
+                            rows += point('kube_node_status_condition', int(condition == 'Ready'), node=node['name'], condition=condition, status='true')
+                    data = {'resultType': 'vector', 'result': rows}
+                elif 'container_memory' in self.path:
+                    labels = {'namespace': 'todo-app', 'pod': 'mysql-0', 'container': 'mysql'}
+                    for metric, value in [('container_memory_working_set_bytes', 85 if state['fault'] == 'limit' else 84),
+                                          ('kube_pod_container_info', 1),
+                                          ('container_oom_events_total', int(state['fault'] == 'oom')),
+                                          ('container_cpu_usage_seconds_total', 1)]:
+                        rows += point(metric, value, **labels)
+                    rows += point('kube_pod_container_resource_limits', 100, resource='memory', unit='byte', **labels)
+                    rows += point('kube_pod_container_resource_limits', 1, resource='cpu', unit='core', **labels)
+                    data = {'resultType': 'vector', 'result': rows}
+                elif 'mysql_up' in self.path:
+                    for metric, value in [('mysql_up', 1), ('mysql_global_status_threads_connected', 81 if state['fault'] == 'connections' else 80),
+                                          ('mysql_global_variables_max_connections', 100)]:
+                        rows += point(metric, value, db_system='todo-mysql-lab')
+                    data = {'resultType': 'vector', 'result': [] if state['fault'] == 'missing' else rows}
+                else:
+                    data = {'resultType': 'vector', 'result': []}  # UI heartbeat absent.
+                self.wfile.write(json.dumps({'status': 'success', 'data': data}).encode())
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', None):
+                with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / 'initialized').touch()
+                    state['fault'] = fault
+                    env = dict(os.environ, PROMETHEUS_URL=f'http://127.0.0.1:{server.server_port}',
+                               CONTROL_DIR=directory, RESULTS_DIR=directory, RUN_ID='fixture', SAFETY_CONFIG=json.dumps({'nodes': NODES}))
+                    process = subprocess.Popen([os.sys.executable, '-B', str(APP / 'scripts/watchdog.py')],
+                                               env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    try:
+                        deadline = time.monotonic() + 10
+                        while not (root / ('stop' if fault else 'ready')).exists() and time.monotonic() < deadline:
+                            time.sleep(.05)
+                        if fault:
+                            stdout, stderr = process.communicate(timeout=5)
+                            self.assertEqual(process.returncode, 97, stdout + stderr)
+                            self.assertFalse((root / 'ready').exists())
+                            self.assertEqual(json.loads((root / 'safety-stop.json').read_text())['event'], 'safety_stop')
+                        else:
+                            self.assertTrue((root / 'ready').exists())
+                            # A safe initial snapshot must NOT mask a later memory drop.
+                            state['fault'] = 'low-ram'
+                            stdout, stderr = process.communicate(timeout=10)
+                            self.assertEqual(process.returncode, 97, stdout + stderr)
+                            self.assertIn('low RAM', json.loads((root / 'stop').read_text())['reason'])
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate()
+            server.shutdown()
+
+
+@unittest.skipUnless(os.environ.get('K6_BIN'), 'Set K6_BIN to a verified local k6 v0.54.0 binary')
+class K6Contract(unittest.TestCase):
+    def run_fixture(self, mode, remote_write=False):
+        state = {'lists': 0, 'paths': []}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                state['paths'].append(self.path)
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(401 if mode == 'login-fail' else 200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data': {'access_token': {
+                    'token': '' if mode == 'missing-token' else 'fixture-token-not-real',
+                    'expire_in': 1 if mode == 'short-token' else 3600}}}).encode())
+
+            def do_GET(self):
+                state['paths'].append(self.path)
+                state['lists'] += 1
+                self.send_response(200)
+                self.end_headers()
+                if mode == 'bad-json':
+                    self.wfile.write(b'not-json')
+                else:
+                    # Fail only after setup for the threshold-exit regression.
+                    data = [] if mode == 'invalid-during-run' and state['lists'] > 1 else [{}] * 20
+                    self.wfile.write(json.dumps({'data': data, 'paging': {
+                        'total': 44999 if mode == 'small-dataset' else 45000}}).encode())
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            env = dict(os.environ, BASE_URL=f'http://127.0.0.1:{server.server_port}',
+                       TEST_EMAIL='fixture@example.invalid', TEST_PASSWORD='fixture-not-a-secret',
+                       PROFILE='smoke', RUN_ID='local-fixture', CONFIG_REVISION='local-fixture', RESULTS_DIR=directory)
+            outputs = []
+            if remote_write:
+                base = os.environ['PROMETHEUS_TEST_URL']
+                self.assertEqual(urlparse(base).hostname, '127.0.0.1', 'Local validation only')
+                env.update(K6_PROMETHEUS_RW_SERVER_URL=base + '/api/v1/write', K6_PROMETHEUS_RW_PUSH_INTERVAL='1s',
+                           K6_PROMETHEUS_RW_TREND_STATS='p(95),p(99),avg,min,max', K6_PROMETHEUS_RW_STALE_MARKERS='true')
+                outputs = ['--out', 'experimental-prometheus-rw']
+            result = subprocess.run([env['K6_BIN'], 'run', *outputs, '--out', f'json={directory}/samples.json',
+                                     str(APP / 'scripts/loadtest.js')], env=env, text=True, capture_output=True, timeout=30)
+            server.shutdown()
+            if mode == 'ok':
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertGreater(state['lists'], 1)
+                summary = json.loads((Path(directory) / 'summary.json').read_text())
+                self.assertEqual(summary['profile'], 'smoke')
+                samples = (Path(directory) / 'samples.json').read_text()
+                self.assertIn('scenario_start_ms', samples)
+                self.assertNotIn('fixture-token-not-real', samples)
+                self.assertNotIn('fixture-not-a-secret', samples)
+            elif mode == 'invalid-during-run':
+                self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertLessEqual(state['lists'], 1)
+            self.assertNotIn('fixture-token-not-real', result.stdout + result.stderr)
+            self.assertTrue(all(p.startswith(('/auth/v1/authenticate', '/tasks/v1/tasks?')) for p in state['paths']))
+
+    def test_public_contract_and_failure_semantics(self):
+        for mode in ('ok', 'login-fail', 'missing-token', 'short-token', 'small-dataset', 'bad-json', 'invalid-during-run'):
+            with self.subTest(mode=mode):
+                self.run_fixture(mode)
+
+    @unittest.skipUnless(os.environ.get('PROMETHEUS_TEST_URL'), 'Requires disposable localhost Prometheus receiver')
+    def test_remote_write_ui_contract(self):
+        self.run_fixture('ok', remote_write=True)
+        for metric in ('k6_http_reqs_total', 'k6_http_req_duration_p95', 'k6_http_req_duration_p99', 'k6_lab_heartbeat'):
+            query = metric + '{testid="local-fixture"}[1m]'
+            with urlopen(os.environ['PROMETHEUS_TEST_URL'] + '/api/v1/query?' + urlencode({'query': query}), timeout=2) as response:
+                data = json.load(response)
+            self.assertEqual(data['status'], 'success')
+            self.assertTrue(data['data']['result'], metric + ' absent: UI would have no data')
+
+
+if __name__ == '__main__':
+    unittest.main()

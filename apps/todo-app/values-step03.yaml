@@ -1,0 +1,8 @@
+# Candidate only: NOT included by argocd/applications/todo.yaml.
+# Review and explicitly activate before collecting either baseline.
+databasePool:
+  enabled: true
+  logLevel: info
+  maxOpen: 6
+  maxIdle: 3
+  maxIdleSeconds: 3600

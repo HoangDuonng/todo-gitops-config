@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loadtest
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/HoangDuonng/todo-gitops-config.git
+    targetRevision: main
+    path: apps/loadtest
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: loadtest
+  # Deliberately no automated sync or cascade deletion.
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

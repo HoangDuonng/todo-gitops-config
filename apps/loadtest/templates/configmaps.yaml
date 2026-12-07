@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loadtest-script
+  namespace: loadtest
+data:
+  loadtest.js: |
+    {{- .Files.Get "scripts/loadtest.js" | nindent 4 }}
+  run.sh: |
+    {{- .Files.Get "scripts/run.sh" | nindent 4 }}
+  watchdog.py: |
+    {{- .Files.Get "scripts/watchdog.py" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loadtest-seed
+  namespace: todo-app
+data:
+  seed.sql: |
+    {{- .Files.Get "scripts/seed.sql" | nindent 4 }}

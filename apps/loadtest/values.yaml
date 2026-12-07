@@ -1,0 +1,50 @@
+# A normal/manual sync renders only ConfigMaps. Neither Job is a sync hook.
+results:
+  enabled: false
+  # Existing Retain class; a DIFFERENT PVC from the MySQL data volume.
+  storageClass: mysql-lab-retain
+  claimName: loadtest-results
+  exportEnabled: false
+seed:
+  enabled: false
+  jobName: seed-loadtest-tasks-01
+  image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+  existingSecret: loadtest-seed-db
+run:
+  enabled: false
+  jobName: k6-baseline-01
+  runId: baseline-01
+  # Must identify the reviewed GitOps commit; render fails if omitted on a run.
+  configRevision: ""
+  # Separate UI-readiness gate, not implied by a Git merge or Job Running.
+  uiConfirmed: false
+  # Start with a separately approved 2 iterations/s, 60s UI/safety probe.
+  profile: probe
+  uiDataVerified: false
+  image: grafana/k6:0.54.0
+  existingSecret: loadtest-credentials
+  # In-cluster ingress, not direct Tyk/task and not the external public IP.
+  baseUrl: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+      ephemeral-storage: 16Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+      ephemeral-storage: 64Mi
+safety:
+  image: python:3.12.8-alpine3.21
+  prometheusUrl: http://prometheus-monitoring-kube-prometheus.monitoring.svc.cluster.local:9090
+  # Explicit fresh inventory required before rendering a load Job (all 5 nodes).
+  # [{name: exact-node-name, role: master|infra|worker, minAvailableMiB: ...}]
+  # Floors: master 2048, infra 1024, each worker 768. No automatic lowering.
+  nodes: []
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi

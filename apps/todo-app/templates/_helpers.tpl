@@ -61,6 +61,23 @@ MySQL host: keep the external endpoint until the lab DB is verified and opted in
 {{- end -}}
 {{- end }}
 
+{{/* gormc v0.1.0 bypasses pool settings in debug/trace mode. */}}
+{{- define "todo-chart.databasePoolEnv" -}}
+{{- if .Values.databasePool.enabled }}
+{{- if or (eq .Values.databasePool.logLevel "debug") (eq .Values.databasePool.logLevel "trace") }}
+{{- fail "databasePool requires a non-debug/non-trace log level" }}
+{{- end }}
+- name: LOG_LEVEL
+  value: {{ .Values.databasePool.logLevel | quote }}
+- name: DB_MAX_CONN
+  value: {{ .Values.databasePool.maxOpen | quote }}
+- name: DB_MAX_IDE_CONN
+  value: {{ .Values.databasePool.maxIdle | quote }}
+- name: DB_MAX_CONN_IDE_TIME
+  value: {{ .Values.databasePool.maxIdleSeconds | quote }}
+{{- end }}
+{{- end }}
+
 {{/*
 Create the name of the service account to use
 */}}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mysql-lab-monitoring
+description: Minimal two-collector exporter for the temporary in-cluster MySQL lab
+type: application
+version: 0.1.0
+appVersion: 0.21.0

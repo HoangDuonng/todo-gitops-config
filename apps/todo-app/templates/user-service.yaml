@@ -87,6 +87,7 @@ spec:
               value: {{ .Values.userService.name }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.exporterEndpoint | quote }}
+            {{- include "todo-chart.databasePoolEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.userService.resources | nindent 12 }}
           {{- if and .Values.mysql.enabled .Values.mysql.useForApp }}
