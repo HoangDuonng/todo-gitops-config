@@ -10,18 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # One approved retry with original scrape timestamps; no automatic rerun.
+      # Disarmed while exporting baseline-02 evidence; no load Job is rendered.
       values: |
         results:
           enabled: true
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-02
           runId: baseline-02
           configRevision: "26fae7c"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
-          uiDataVerified: true
+          uiDataVerified: false
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
