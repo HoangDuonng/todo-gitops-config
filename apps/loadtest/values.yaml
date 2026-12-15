@@ -1,8 +1,8 @@
 # A normal/manual sync renders only ConfigMaps. Neither Job is a sync hook.
 results:
-  # Enabled only for the approved probe-04 window. The Retain PVC is
-  # Prune=false/Delete=false; disarm this again after the run.
-  enabled: true
+  # Bound once on the master; the default manifest is disarmed but the Retain
+  # PVC remains (Prune=false/Delete=false). A run re-enables this explicitly.
+  enabled: false
   # Existing Retain class; a DIFFERENT PVC from the MySQL data volume.
   storageClass: mysql-lab-retain
   claimName: loadtest-results
@@ -15,16 +15,17 @@ seed:
   image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
   existingSecret: loadtest-seed-db
 run:
-  # Probe-04 enabled only for the user-confirmed UI window (15/12/2026).
-  # Disarm immediately after the Job completes and evidence is exported.
-  enabled: true
+  # Probe-04 completed cleanly (Job Complete, both containers exit 0) and is
+  # disarmed here. Any further run needs a new run ID and explicit UI
+  # confirmation; baseline additionally requires uiDataVerified.
+  enabled: false
   jobName: k6-probe-04
   runId: probe-04
   # Reviewed loadtest config commit, including heartbeat grace from the
   # last fresh sample and immediate supervisor done signalling.
   configRevision: "bf189a9"
   # Explicit human UI readiness is per run; cleared on disarm.
-  uiConfirmed: true
+  uiConfirmed: false
   # Never an automatic baseline follow-on.
   profile: probe
   uiDataVerified: false
