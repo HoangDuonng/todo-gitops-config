@@ -24,7 +24,7 @@ run:
   runId: probe-04
   # Reviewed loadtest config commit, including heartbeat grace from the
   # last fresh sample and immediate supervisor done signalling.
-  configRevision: "36eee07"
+  configRevision: "bf189a9"
   # Explicit human UI readiness is per run; set only for the approved window.
   uiConfirmed: false
   # Never an automatic baseline follow-on.
