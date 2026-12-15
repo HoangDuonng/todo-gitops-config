@@ -10,11 +10,11 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Export the stopped baseline-03 only; no automatic retry or load Job.
+      # Baseline-03 evidence exported; retain storage and keep all execution off.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-baseline-03

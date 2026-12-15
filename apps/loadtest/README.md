@@ -263,6 +263,15 @@ then use read-only `kubectl cp` to `.amp/in/artifacts/` (exclude from Git).
 Emergency deletion may lose unflushed samples/summary/exit file; preserve actual
 container termination code and label incomplete evidence. No fabricated report.
 
+Before the next run, disarm export in Git and sync without pruning retained Jobs
+or the PVC. Delete only the disposable reader, require its deletion to complete,
+then query the watchdog's raw45s resource selector until no reader samples remain.
+Run the read-only safety preflight **after** this cleanup, not while the reader
+is still alive. KSM inventory can drop the deleted reader before its cAdvisor
+samples age out; a successful preflight before deletion does not cover that gap.
+Do not bypass missing inventory/OOM checks or treat the startup30s delay as proof
+that cleanup has settled. Timeout or a dirty snapshot means hold, not run.
+
 ## Stop conditions — agree before execution
 
 Stop load immediately on node NotReady/MemoryPressure/DiskPressure/PIDPressure,
