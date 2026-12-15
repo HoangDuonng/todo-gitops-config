@@ -132,7 +132,10 @@ def main():
     # KSM (kube-state-metrics) scrapes every 30s. Wait one scrape window so
     # this run's new pod is visible in kube_pod_container_info before the
     # inventory check; k6 still waits for /control/ready, so no load starts.
-    time.sleep(30)
+    # Configurable only for local contract tests; production default is 30s.
+    startup_delay = float(os.environ.get('WATCHDOG_STARTUP_DELAY', '30'))
+    if startup_delay > 0:
+        time.sleep(startup_delay)
     try:
         flags = request(base, '/api/v1/status/flags')
         if str(flags.get('web.enable-remote-write-receiver')).lower() != 'true':
@@ -160,7 +163,10 @@ def main():
                     ui_started = time.monotonic()
                 ui = query(base, 'k6_lab_heartbeat{testid=' + json.dumps(os.environ['RUN_ID']) + '}', 30)
                 heartbeat = ui.get('k6_lab_heartbeat', [])
-                visible = len(heartbeat) == 1 and 0 <= time.time() - heartbeat[0][1] <= 30
+                # setup() and each VU can legitimately expose more than one
+                # series for the same testid. Any fresh series is sufficient;
+                # require exactly one would false-stop a healthy run.
+                visible = any(0 <= time.time() - row[1] <= 30 for row in heartbeat)
                 if not visible and time.monotonic() - ui_started > 45:
                     raise Unsafe('No fresh k6 UI heartbeat for this testid')
             atomic(control / 'heartbeat', str(int(time.time())))

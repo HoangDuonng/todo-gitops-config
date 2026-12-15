@@ -1,8 +1,8 @@
 # A normal/manual sync renders only ConfigMaps. Neither Job is a sync hook.
 results:
-  # Reader was used once to bind the WaitForFirstConsumer volume on the
-  # master; disarmed before the probe. PVC remains (Prune=false/Delete=false).
-  enabled: true
+  # Bound once on the master; manifest is disarmed but the Retain PVC remains
+  # (Prune=false/Delete=false) for the next explicitly approved run.
+  enabled: false
   # Existing Retain class; a DIFFERENT PVC from the MySQL data volume.
   storageClass: mysql-lab-retain
   claimName: loadtest-results

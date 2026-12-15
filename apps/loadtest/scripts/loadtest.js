@@ -69,7 +69,8 @@ function validList(res) {
 }
 
 export function setup() {
-  uiHeartbeat.add(Date.now() / 1000);
+  // Do not emit a setup heartbeat: it creates a second series without the
+  // scenario tag, which the watchdog previously rejected. VUs heartbeat.
   const login = http.post(`${__ENV.BASE_URL}/auth/v1/authenticate`,
     JSON.stringify({ email: __ENV.TEST_EMAIL, password: __ENV.TEST_PASSWORD }),
     { headers: { 'Content-Type': 'application/json' }, timeout: '10s', tags: { name: 'setup_login' } });
@@ -111,8 +112,12 @@ export default function (data) {
 }
 
 export function handleSummary(data) {
+  // setup_data carries the bearer token; it must never be persisted or
+  // printed. Clone and remove it before writing the evidence summary.
+  const safe = JSON.parse(JSON.stringify(data));
+  delete safe.setup_data;
   return { [`${__ENV.RESULTS_DIR || '.'}/summary.json`]: JSON.stringify({
     run_id: __ENV.RUN_ID, revision: __ENV.CONFIG_REVISION,
-    profile, phases, k6: data,
+    profile, phases, k6: safe,
   }, null, 2) };
 }

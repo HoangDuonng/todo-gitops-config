@@ -206,6 +206,12 @@ class SafetyContract(unittest.TestCase):
                                           ('mysql_global_variables_max_connections', 100)]:
                         rows += point(metric, value, db_system='todo-mysql-lab')
                     data = {'resultType': 'vector', 'result': [] if state['fault'] == 'missing' else rows}
+                elif state.get('heartbeat'):
+                    # Two legitimate series for one testid: setup-style (no
+                    # scenario) plus VU-style. The guard must accept either.
+                    rows += point('k6_lab_heartbeat', time.time(), testid='fixture')
+                    rows += point('k6_lab_heartbeat', time.time(), testid='fixture', scenario='list_tasks')
+                    data = {'resultType': 'vector', 'result': rows}
                 else:
                     data = {'resultType': 'vector', 'result': []}  # UI heartbeat absent.
                 self.wfile.write(json.dumps({'status': 'success', 'data': data}).encode())
@@ -218,8 +224,13 @@ class SafetyContract(unittest.TestCase):
                     root = Path(directory)
                     (root / 'initialized').touch()
                     state['fault'] = fault
+                    state['heartbeat'] = fault is None
+                    if fault is None:
+                        (root / 'started').touch()
                     env = dict(os.environ, PROMETHEUS_URL=f'http://127.0.0.1:{server.server_port}',
-                               CONTROL_DIR=directory, RESULTS_DIR=directory, RUN_ID='fixture', SAFETY_CONFIG=json.dumps({'nodes': NODES}))
+                               CONTROL_DIR=directory, RESULTS_DIR=directory, RUN_ID='fixture',
+                               WATCHDOG_STARTUP_DELAY='0',
+                               SAFETY_CONFIG=json.dumps({'nodes': NODES}))
                     process = subprocess.Popen([os.sys.executable, '-B', str(APP / 'scripts/watchdog.py')],
                                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     try:
@@ -295,8 +306,11 @@ class K6Contract(unittest.TestCase):
             if mode == 'ok':
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertGreater(state['lists'], 1)
-                summary = json.loads((Path(directory) / 'summary.json').read_text())
+                summary_text = (Path(directory) / 'summary.json').read_text()
+                summary = json.loads(summary_text)
                 self.assertEqual(summary['profile'], 'smoke')
+                self.assertNotIn('setup_data', summary['k6'])
+                self.assertNotIn('fixture-token-not-real', summary_text)
                 samples = (Path(directory) / 'samples.json').read_text()
                 self.assertIn('scenario_start_ms', samples)
                 self.assertNotIn('fixture-token-not-real', samples)

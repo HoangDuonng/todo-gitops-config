@@ -50,6 +50,7 @@ status=$?
 printf '%s\n' "$status" > "$RESULTS_DIR/exit-code.txt"
 [ ! -f "$control/stop" ] || cp "$control/stop" "$RESULTS_DIR/safety-stop.json"
 touch "$control/done"
-if [ -f "$RESULTS_DIR/summary.json" ]; then cat "$RESULTS_DIR/summary.json"; fi
+# Never print summary.json: it is evidence on the PVC and is not needed in
+# container logs, where a historical setup_data field could leak a token.
 if [ "$stopped" -ne 0 ]; then exit 97; fi
 exit "$status"

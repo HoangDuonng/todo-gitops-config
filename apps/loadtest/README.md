@@ -108,11 +108,13 @@ is not authentication: review network access separately before enabling it.
    dashboard's Trend Metrics Query requires it. Verify actual HTTP requests/RPS,
    latency, failures and VUs in the UI. An API query is supporting evidence,
    not proof that the user can see a correctly configured dashboard.
-3. Watchdog requires a fresh `k6_lab_heartbeat{testid="<runId>"}` in Prometheus
-   within45s of noticing k6 startup and throughout the active run (heartbeat value
-   and underlying sample both <=30s old). A broken write path holds/stops, even
-   when k6 itself only logs a remote-write error. If UI panels remain empty or
-   misleading, stop/hold and fix their queries; do not begin the baseline.
+3. Watchdog requires at least one fresh `k6_lab_heartbeat{testid="<runId>"}` in
+   Prometheus within45s of noticing k6 startup and throughout the active run
+   (heartbeat value and underlying sample both <=30s old). More than one series
+   for the same testid is valid (setup/VU tag differences); do not require exactly
+   one. A broken write path holds/stops,even when k6 itself only logs a remote-write
+   error. If UI panels remain empty or misleading, stop/hold and fix their queries;
+   do not begin the baseline.
 4. Record probe/UI evidence and wait for the user to finish viewing it. A baseline
    render requires `run.profile=baseline`, `run.uiDataVerified=true`, a new run ID
    and another explicit run/UI approval. These flags are human acknowledgements,
@@ -229,6 +231,8 @@ custom list metrics. Token field is **expire_in**, not expired_in.
 - k6 stores timestamped NDJSON, custom phase-tagged duration/error/started/completed
   and scenario start epoch, summary and **original exit code**. JSON is retained
   alongside remote write; a run requires receiver/UI readiness as described above.
+  `setup_data` (bearer token) is removed from `summary.json`, and the supervisor
+  never prints the summary to container logs.
 - Run `summarize-run.py` on a copied run directory. Distributions are exact
   dispatch cohorts per plateau; achieved RPS counts completions inside that
   plateau's half-open wall-clock window. A request crossing a boundary retains
