@@ -72,6 +72,14 @@ spec:
               mountPath: /var/tempo
           resources:
             {{- toYaml .Values.tempo.resources | nindent 12 }}
+      {{- with .Values.tempo.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tempo.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       volumes:
         - name: tempo-config-volume
           configMap:
