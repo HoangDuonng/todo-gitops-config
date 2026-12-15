@@ -9,6 +9,20 @@ spec:
     repoURL: https://github.com/HoangDuonng/todo-gitops-config.git
     targetRevision: main
     path: apps/loadtest
+    helm:
+      # One approved run only; remove this activation after evidence export.
+      # No automatic sync, second run, seed or results reader.
+      values: |
+        results:
+          enabled: true
+        run:
+          enabled: true
+          jobName: k6-baseline-01
+          runId: baseline-01
+          configRevision: "bf189a9"
+          uiConfirmed: true
+          profile: baseline
+          uiDataVerified: true
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
