@@ -129,6 +129,10 @@ def main():
     ui_started = None
     cpu_verified = False
     previous_cpu = None
+    # KSM (kube-state-metrics) scrapes every 30s. Wait one scrape window so
+    # this run's new pod is visible in kube_pod_container_info before the
+    # inventory check; k6 still waits for /control/ready, so no load starts.
+    time.sleep(30)
     try:
         flags = request(base, '/api/v1/status/flags')
         if str(flags.get('web.enable-remote-write-receiver')).lower() != 'true':
