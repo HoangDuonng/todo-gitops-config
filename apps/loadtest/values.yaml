@@ -6,8 +6,9 @@ results:
   claimName: loadtest-results
   exportEnabled: false
 seed:
-  # Reviewed seed run 15/12/2026. Disarm immediately after logs/evidence export.
-  enabled: true
+  # Reviewed seed run 15/12/2026 completed (50k / 45k doing / 5k done).
+  # Disarmed after exporting Job logs; do not re-sync to recreate the old Job.
+  enabled: false
   jobName: seed-loadtest-tasks-01
   image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
   existingSecret: loadtest-seed-db
