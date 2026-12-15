@@ -23,21 +23,45 @@ def request(base, path):
 def query(base, selector, max_age):
     # A raw range selector returns original scrape timestamps. Functions on an
     # instant vector can replace them with the expression evaluation timestamp.
-    data = request(base, '/api/v1/query?' + urlencode({'query': f'{selector}[{max_age}s]'}))
-    if data.get('resultType') != 'matrix':
-        raise Unsafe('Expected a matrix')
-    result = {}
-    for row in data['result']:
-        labels = dict(row['metric'])
-        metric = labels.pop('__name__')
-        timestamp, raw = row['values'][-1]
-        timestamp, value = float(timestamp), float(raw)
-        if not math.isfinite(value) or not math.isfinite(timestamp):
-            raise Unsafe('Non-finite safety metric')
-        if not 0 <= time.time() - timestamp <= max_age:
-            raise Unsafe('Missing/stale scrape timestamp')
-        result.setdefault(metric, []).append((labels, value, timestamp))
-    return result
+    for attempt in range(2):
+        query_started = time.time()
+        data = request(base, '/api/v1/query?' + urlencode({
+            'query': f'{selector}[{max_age}s]', 'time': query_started}))
+        received = time.time()
+        if data.get('resultType') != 'matrix':
+            raise Unsafe('Expected a matrix')
+        result = {}
+        for row in data['result']:
+            labels = dict(row['metric'])
+            metric = labels.pop('__name__')
+            timestamp, raw = row['values'][-1]
+            timestamp, value = float(timestamp), float(raw)
+            if not math.isfinite(value) or not math.isfinite(timestamp):
+                raise Unsafe('Non-finite safety metric')
+            checked = time.time()
+            if not 0 <= checked - timestamp <= max_age:
+                # Re-read the entire snapshot once if a sample was fresh at
+                # evaluation but expired in transit. Never accept the old sample
+                # or retry an already-stale/future sample returned by the server.
+                if attempt == 0 and 0 <= query_started - timestamp <= max_age and checked - timestamp > max_age:
+                    break
+                # Only these identity labels are safe to persist, not arbitrary
+                # labels, response bodies, query URLs or authentication material.
+                diagnostic = {
+                    'metric': metric,
+                    'labels': {key: labels[key] for key in
+                               ('namespace', 'pod', 'container', 'node', 'instance') if key in labels},
+                    'sample_timestamp': timestamp,
+                    'query_started': query_started,
+                    'received': received,
+                    'checked': checked,
+                    'age_seconds': checked - timestamp,
+                    'max_age_seconds': max_age,
+                }
+                raise Unsafe('Missing/stale scrape timestamp: ' + json.dumps(diagnostic))
+            result.setdefault(metric, []).append((labels, value, timestamp))
+        else:
+            return result
 
 
 def evaluate(nodes, resources, database, config):

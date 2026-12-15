@@ -180,6 +180,10 @@ class SafetyContract(unittest.TestCase):
 
         def point(metric, value, **labels):
             timestamp = time.time() - (46 if state['fault'] == 'stale' else 1)
+            if state.get('transit_expiry'):
+                timestamp = time.time() - 44.9
+            if state['fault'] == 'stale':
+                labels['untrusted_label'] = 'credential-canary'
             if metric == 'container_cpu_usage_seconds_total' and state['fault'] in ('cpu-scrapes', 'cpu-high', 'cpu-reset'):
                 # Two polls see exactly the same scrape. Only the third poll
                 # supplies a new scrape, ten seconds later, not five.
@@ -199,6 +203,9 @@ class SafetyContract(unittest.TestCase):
                 if 'status/flags' in self.path:
                     data = {'web.enable-remote-write-receiver': 'true'}
                 elif 'node_memory' in self.path:
+                    state['node_queries'] += 1
+                    state['transit_expiry'] = state['fault'] == 'transit-expiry-persistent' or (
+                        state['fault'] == 'transit-expiry' and state['node_queries'] == 1)
                     for node in NODES:
                         free = node['minAvailableMiB'] * 2**20
                         if node['role'] == 'worker' and state['fault'] == 'low-ram':
@@ -209,6 +216,9 @@ class SafetyContract(unittest.TestCase):
                         for condition in ('Ready', 'MemoryPressure', 'DiskPressure', 'PIDPressure'):
                             rows += point('kube_node_status_condition', int(condition == 'Ready'), node=node['name'], condition=condition, status='true')
                     data = {'resultType': 'matrix', 'result': rows}
+                    if state['transit_expiry']:
+                        time.sleep(.2)  # Fresh at evaluation, expired on arrival.
+                    state['transit_expiry'] = False
                 elif 'container_memory' in self.path:
                     state['cpu_polls'] += 1
                     labels = {'namespace': 'todo-app', 'pod': 'mysql-0', 'container': 'mysql'}
@@ -243,11 +253,13 @@ class SafetyContract(unittest.TestCase):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'cpu-high', 'cpu-reset', 'cpu-scrapes', 'heartbeat-end', None):
+            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'transit-expiry', 'transit-expiry-persistent', 'cpu-high', 'cpu-reset', 'cpu-scrapes', 'heartbeat-end', None):
                 with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     (root / 'initialized').touch()
                     state['fault'] = fault
+                    state['node_queries'] = 0
+                    state['transit_expiry'] = False
                     state['cpu_start'] = time.time() - 20
                     state['cpu_polls'] = 0
                     state['heartbeat'] = fault in (None, 'heartbeat-end')
@@ -263,12 +275,12 @@ class SafetyContract(unittest.TestCase):
                                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     try:
                         deadline = time.monotonic() + 18
-                        wait_for = 'stop' if fault not in (None, 'heartbeat-end', 'cpu-scrapes') else 'ready'
+                        wait_for = 'stop' if fault not in (None, 'heartbeat-end', 'cpu-scrapes', 'transit-expiry') else 'ready'
                         while not (root / wait_for).exists() and time.monotonic() < deadline:
                             if fault in ('cpu-scrapes', 'cpu-high', 'cpu-reset') and state['cpu_polls'] < 3:
                                 self.assertFalse((root / 'ready').exists(), 'Repeated scrape must not unlock traffic')
                             time.sleep(.05)
-                        if fault == 'cpu-scrapes':
+                        if fault in ('cpu-scrapes', 'transit-expiry'):
                             self.assertTrue((root / 'ready').exists(), '34% CPU across distinct scrapes is safe')
                             self.assertFalse((root / 'stop').exists())
                             (root / 'done').touch()
@@ -296,6 +308,18 @@ class SafetyContract(unittest.TestCase):
                             self.assertEqual(process.returncode, 97, stdout + stderr)
                             self.assertFalse((root / 'ready').exists())
                             self.assertEqual(json.loads((root / 'safety-stop.json').read_text())['event'], 'safety_stop')
+                            if fault in ('stale', 'transit-expiry-persistent'):
+                                record = (root / 'safety-stop.json').read_text()
+                                reason = json.loads(record)['reason']
+                                diagnostic = json.loads(reason.split(': ', 1)[1])
+                                self.assertEqual(diagnostic['metric'], 'kube_node_info')
+                                self.assertEqual(diagnostic['labels'], {'node': NODES[0]['name']})
+                                self.assertEqual(diagnostic['max_age_seconds'], 45)
+                                self.assertGreater(diagnostic['age_seconds'], 45)
+                                self.assertLessEqual(diagnostic['query_started'], diagnostic['received'])
+                                self.assertLessEqual(diagnostic['received'], diagnostic['checked'])
+                                self.assertLess(diagnostic['sample_timestamp'], diagnostic['query_started'])
+                                self.assertNotIn('credential-canary', record + stdout + stderr)
                         else:
                             self.assertTrue((root / 'ready').exists())
                             # A safe initial snapshot must NOT mask a later memory drop.
