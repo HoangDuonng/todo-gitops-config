@@ -1,10 +1,12 @@
 # A normal/manual sync renders only ConfigMaps. Neither Job is a sync hook.
 results:
-  enabled: false
+  # Temporary reader is enabled only to bind the WaitForFirstConsumer volume
+  # on the master before the probe; it is disarmed before the Job.
+  enabled: true
   # Existing Retain class; a DIFFERENT PVC from the MySQL data volume.
   storageClass: mysql-lab-retain
   claimName: loadtest-results
-  exportEnabled: false
+  exportEnabled: true
 seed:
   # Reviewed seed run 15/12/2026 completed (50k / 45k doing / 5k done).
   # Disarmed after exporting Job logs; do not re-sync to recreate the old Job.
