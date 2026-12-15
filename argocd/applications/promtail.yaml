@@ -22,7 +22,9 @@ spec:
             memory: 50Mi
           limits:
             cpu: 50m
-            memory: 128Mi
+            # 128Mi left the master Promtail at ~82% (guard blocks at 85%).
+            # 192Mi is headroom for the log agent only; observed usage stays ~105Mi.
+            memory: 192Mi
   destination:
     server: "https://kubernetes.default.svc"
     namespace: monitoring
