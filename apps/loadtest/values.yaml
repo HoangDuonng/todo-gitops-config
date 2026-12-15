@@ -15,15 +15,15 @@ seed:
   image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
   existingSecret: loadtest-seed-db
 run:
-  # Attempt 2 after attempt 1 fail-closed on the deleted reader series.
-  # Prometheus was confirmed clean for loadtest working-set series first.
-  enabled: true
+  # Attempt 2 disarmed: k6 ran, then watchdog false-stopped on two heartbeat
+  # series. Keep evidence; fix the guard and token redaction before any rerun.
+  enabled: false
   jobName: k6-probe-02
   runId: probe-02
   # Reviewed loadtest config commit before this run gate (includes KSM warm-up).
   configRevision: "2563a69"
-  # Explicit human UI readiness for this probe only.
-  uiConfirmed: true
+  # Explicit human UI readiness is per run; cleared on disarm.
+  uiConfirmed: false
   # Never an automatic baseline follow-on.
   profile: probe
   uiDataVerified: false
