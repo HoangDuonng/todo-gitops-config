@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # One approved baseline after read-only validation; no automatic follow-on.
+      # Export the stopped baseline-03 only; no automatic retry or load Job.
       values: |
         results:
           enabled: true
-          exportEnabled: false
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-03
           runId: baseline-03
           configRevision: "a4221172fd800096672f8d3dbec0a70c7c8d4158"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
-          uiDataVerified: true
+          uiDataVerified: false
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
