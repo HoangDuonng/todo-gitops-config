@@ -40,7 +40,24 @@ safety:
   # Explicit fresh inventory required before rendering a load Job (all 5 nodes).
   # [{name: exact-node-name, role: master|infra|worker, minAvailableMiB: ...}]
   # Floors: master 2048, infra 1024, each worker 768. No automatic lowering.
-  nodes: []
+  # Inventory refreshed 15/12/2026 after placement rebalance; still re-check live
+  # headroom before every run. Names must match kube_node_info exactly.
+  nodes:
+    - name: todo-master-vnic-dev
+      role: master
+      minAvailableMiB: 2048
+    - name: todo-infra-vnic-dev
+      role: infra
+      minAvailableMiB: 1024
+    - name: todo-worker-vnic-dev-1
+      role: worker
+      minAvailableMiB: 768
+    - name: todo-worker-vnic-dev-2
+      role: worker
+      minAvailableMiB: 768
+    - name: todo-worker-vnic-dev-3
+      role: worker
+      minAvailableMiB: 768
   resources:
     requests:
       cpu: 10m
