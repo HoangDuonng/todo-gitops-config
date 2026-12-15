@@ -179,11 +179,14 @@ class SafetyContract(unittest.TestCase):
         state = {'fault': None, 'ready': False}
 
         def point(metric, value, **labels):
-            labels = dict(labels, signal=metric)
-            return [
-                {'metric': dict(labels, __name__=metric), 'value': [time.time(), str(value)]},
-                {'metric': dict(labels, sample_kind='age'), 'value': [time.time(), '46' if state['fault'] == 'stale' else '1']},
-            ]
+            timestamp = time.time() - (46 if state['fault'] == 'stale' else 1)
+            if metric == 'container_cpu_usage_seconds_total' and state['fault'] in ('cpu-scrapes', 'cpu-high', 'cpu-reset'):
+                # Two polls see exactly the same scrape. Only the third poll
+                # supplies a new scrape, ten seconds later, not five.
+                newer = state['cpu_polls'] >= 3
+                timestamp = state['cpu_start'] + (10 if newer else 0)
+                value = 100 + (9 if state['fault'] == 'cpu-high' else -1 if state['fault'] == 'cpu-reset' else 3.4) if newer else 100
+            return [{'metric': dict(labels, __name__=metric), 'values': [[timestamp, str(value)]]}]
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -205,8 +208,9 @@ class SafetyContract(unittest.TestCase):
                         rows += point('node_filesystem_avail_bytes', 11 * 2**30, instance=node['name'], mountpoint='/', fstype='ext4')
                         for condition in ('Ready', 'MemoryPressure', 'DiskPressure', 'PIDPressure'):
                             rows += point('kube_node_status_condition', int(condition == 'Ready'), node=node['name'], condition=condition, status='true')
-                    data = {'resultType': 'vector', 'result': rows}
+                    data = {'resultType': 'matrix', 'result': rows}
                 elif 'container_memory' in self.path:
+                    state['cpu_polls'] += 1
                     labels = {'namespace': 'todo-app', 'pod': 'mysql-0', 'container': 'mysql'}
                     for metric, value in [('container_memory_working_set_bytes', 85 if state['fault'] == 'limit' else 84),
                                           ('kube_pod_container_info', 1),
@@ -215,35 +219,37 @@ class SafetyContract(unittest.TestCase):
                         rows += point(metric, value, **labels)
                     rows += point('kube_pod_container_resource_limits', 100, resource='memory', unit='byte', **labels)
                     rows += point('kube_pod_container_resource_limits', 1, resource='cpu', unit='core', **labels)
-                    data = {'resultType': 'vector', 'result': rows}
+                    data = {'resultType': 'matrix', 'result': rows}
                 elif 'mysql_up' in self.path:
                     for metric, value in [('mysql_up', 1), ('mysql_global_status_threads_connected', 81 if state['fault'] == 'connections' else 80),
                                           ('mysql_global_variables_max_connections', 100)]:
                         rows += point(metric, value, db_system='todo-mysql-lab')
-                    data = {'resultType': 'vector', 'result': [] if state['fault'] == 'missing' else rows}
+                    data = {'resultType': 'matrix', 'result': [] if state['fault'] == 'missing' else rows}
                 elif state.get('heartbeat'):
                     state['heartbeat_queries'] = state.get('heartbeat_queries', 0) + 1
                     if state.get('heartbeat_gone'):
                         # k6 exit stale marker: series vanishes at end of run.
-                        data = {'resultType': 'vector', 'result': []}
+                        data = {'resultType': 'matrix', 'result': []}
                     else:
                         # Two legitimate series for one testid: setup-style (no
                         # scenario) plus VU-style. The guard must accept either.
                         rows += point('k6_lab_heartbeat', time.time(), testid='fixture')
                         rows += point('k6_lab_heartbeat', time.time(), testid='fixture', scenario='list_tasks')
-                        data = {'resultType': 'vector', 'result': rows}
+                        data = {'resultType': 'matrix', 'result': rows}
                 else:
-                    data = {'resultType': 'vector', 'result': []}  # UI heartbeat absent.
+                    data = {'resultType': 'matrix', 'result': []}  # UI heartbeat absent.
                 self.wfile.write(json.dumps({'status': 'success', 'data': data}).encode())
 
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'heartbeat-end', None):
+            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'cpu-high', 'cpu-reset', 'cpu-scrapes', 'heartbeat-end', None):
                 with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     (root / 'initialized').touch()
                     state['fault'] = fault
+                    state['cpu_start'] = time.time() - 20
+                    state['cpu_polls'] = 0
                     state['heartbeat'] = fault in (None, 'heartbeat-end')
                     state['heartbeat_gone'] = False
                     state['heartbeat_queries'] = 0
@@ -256,11 +262,19 @@ class SafetyContract(unittest.TestCase):
                     process = subprocess.Popen([os.sys.executable, '-B', str(APP / 'scripts/watchdog.py')],
                                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     try:
-                        deadline = time.monotonic() + 10
-                        wait_for = 'stop' if fault not in (None, 'heartbeat-end') else 'ready'
+                        deadline = time.monotonic() + 18
+                        wait_for = 'stop' if fault not in (None, 'heartbeat-end', 'cpu-scrapes') else 'ready'
                         while not (root / wait_for).exists() and time.monotonic() < deadline:
+                            if fault in ('cpu-scrapes', 'cpu-high', 'cpu-reset') and state['cpu_polls'] < 3:
+                                self.assertFalse((root / 'ready').exists(), 'Repeated scrape must not unlock traffic')
                             time.sleep(.05)
-                        if fault == 'heartbeat-end':
+                        if fault == 'cpu-scrapes':
+                            self.assertTrue((root / 'ready').exists(), '34% CPU across distinct scrapes is safe')
+                            self.assertFalse((root / 'stop').exists())
+                            (root / 'done').touch()
+                            stdout, stderr = process.communicate(timeout=10)
+                            self.assertEqual(process.returncode, 0, stdout + stderr)
+                        elif fault == 'heartbeat-end':
                             # Heartbeat seen during the run, then the series
                             # disappears (k6-exit stale marker) just before
                             # the supervisor signals done: must not stop.

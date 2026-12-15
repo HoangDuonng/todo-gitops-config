@@ -56,7 +56,9 @@ is added to the watchdog. It queries the internal Prometheus read-only.
   roles, fresh node/container/DB signals and an enabled remote-write receiver.
   A missing node/signal, timestamp older than45s, non-finite value, failed query
   or unsafe value blocks startup. Metric timestamps are checked with
-  `time()-timestamp(metric)`, not the instant-query evaluation timestamp.
+  the latest raw sample from `selector[45s]` (`[30s]` for heartbeat), not the
+  instant-expression evaluation timestamp. CPU deltas use the exact original
+  scrape timestamps; repeated polls of the same scrape do not unlock startup.
 - Proposed floors: master2048MiB, infra1024MiB, each worker768MiB MemAvailable;
   root filesystem free>=10GiB on every node. These cannot be silently lowered.
   Worker3's previous ~596MiB snapshot would BLOCK, not authorize a run. Refresh

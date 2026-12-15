@@ -21,34 +21,22 @@ def request(base, path):
 
 
 def query(base, selector, max_age):
-    # An instant-query result timestamp is NOT the underlying scrape timestamp.
-    # Preserve the original metric name before timestamp() drops __name__.
-    values = f'label_replace(({selector}), "signal", "$1", "__name__", "(.*)")'
-    # `or` ignores metric names when matching; an extra label keeps age rows
-    # from being discarded as duplicates of their corresponding value rows.
-    ages = f'label_replace(time() - timestamp({values}), "sample_kind", "age", "", "")'
-    data = request(base, '/api/v1/query?' + urlencode({'query': f'{values} or {ages}'}))
-    if data.get('resultType') != 'vector':
-        raise Unsafe('Expected a vector')
-    rows, ages = [], {}
+    # A raw range selector returns original scrape timestamps. Functions on an
+    # instant vector can replace them with the expression evaluation timestamp.
+    data = request(base, '/api/v1/query?' + urlencode({'query': f'{selector}[{max_age}s]'}))
+    if data.get('resultType') != 'matrix':
+        raise Unsafe('Expected a matrix')
+    result = {}
     for row in data['result']:
         labels = dict(row['metric'])
-        labels.pop('__name__', '')
-        kind = labels.pop('sample_kind', '')
-        key = tuple(sorted(labels.items()))
-        value = float(row['value'][1])
-        if not math.isfinite(value):
+        metric = labels.pop('__name__')
+        timestamp, raw = row['values'][-1]
+        timestamp, value = float(timestamp), float(raw)
+        if not math.isfinite(value) or not math.isfinite(timestamp):
             raise Unsafe('Non-finite safety metric')
-        if kind == 'age':
-            ages[key] = value
-        else:
-            rows.append((labels, value, key))
-    result = {}
-    for labels, value, key in rows:
-        age = ages.get(key)
-        if age is None or not 0 <= age <= max_age:
+        if not 0 <= time.time() - timestamp <= max_age:
             raise Unsafe('Missing/stale scrape timestamp')
-        result.setdefault(labels['signal'], []).append((labels, value, age))
+        result.setdefault(metric, []).append((labels, value, timestamp))
     return result
 
 
@@ -162,7 +150,7 @@ def main():
                    and r[0].get('container') == 'mysql']
             if len(cpu) != 1:
                 raise Unsafe('Missing/ambiguous MySQL CPU')
-            current_cpu = (time.time() - cpu[0][2], cpu[0][1])
+            current_cpu = (cpu[0][2], cpu[0][1])
             if previous_cpu and current_cpu[0] - previous_cpu[0] >= 1:
                 cores = (current_cpu[1] - previous_cpu[1]) / (current_cpu[0] - previous_cpu[0])
                 if cores < 0 or cores > .8:
