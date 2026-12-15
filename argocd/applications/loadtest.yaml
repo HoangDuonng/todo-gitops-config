@@ -10,11 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Export the failed run read-only; no load or seed during retrieval.
+      # One approved retry with original scrape timestamps; no automatic rerun.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+        run:
+          enabled: true
+          jobName: k6-baseline-02
+          runId: baseline-02
+          configRevision: "26fae7c"
+          uiConfirmed: true
+          profile: baseline
+          uiDataVerified: true
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
