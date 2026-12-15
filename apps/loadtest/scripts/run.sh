@@ -47,9 +47,12 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 wait "$pid"
 status=$?
+# Signal completion immediately: k6 is no longer generating load, so the
+# watchdog's heartbeat check (whose series the exporter marks stale at
+# exit) must not race the evidence writes below.
+touch "$control/done"
 printf '%s\n' "$status" > "$RESULTS_DIR/exit-code.txt"
 [ ! -f "$control/stop" ] || cp "$control/stop" "$RESULTS_DIR/safety-stop.json"
-touch "$control/done"
 # Never print summary.json: it is evidence on the PVC and is not needed in
 # container logs, where a historical setup_data field could leak a token.
 if [ "$stopped" -ne 0 ]; then exit 97; fi

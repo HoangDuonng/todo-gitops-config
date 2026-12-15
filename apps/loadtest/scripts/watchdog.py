@@ -115,6 +115,16 @@ def evaluate(nodes, resources, database, config):
         raise Unsafe('DB connections >80%')
 
 
+def heartbeat_grace_expired(now, ui_started, last_seen, grace):
+    # Absence is only unsafe once no fresh heartbeat has been seen for a
+    # whole grace window. At k6 exit the remote-write exporter sends stale
+    # markers, so the series disappears shortly before the supervisor can
+    # touch /control/done; that end-of-run disappearance is within grace
+    # of the last fresh heartbeat and must not fail a completed run.
+    reference = last_seen if last_seen is not None else ui_started
+    return reference is not None and now - reference > grace
+
+
 def atomic(path, text):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(text, encoding='utf-8')
@@ -127,6 +137,8 @@ def main():
     control = Path(os.environ.get('CONTROL_DIR', '/control'))
     results = Path(os.environ['RESULTS_DIR'])
     ui_started = None
+    heartbeat_last_seen = None
+    heartbeat_grace = float(os.environ.get('WATCHDOG_HEARTBEAT_GRACE_SECONDS', '45'))
     cpu_verified = False
     previous_cpu = None
     # KSM (kube-state-metrics) scrapes every 30s. Wait one scrape window so
@@ -167,7 +179,9 @@ def main():
                 # series for the same testid. Any fresh series is sufficient;
                 # require exactly one would false-stop a healthy run.
                 visible = any(0 <= time.time() - row[1] <= 30 for row in heartbeat)
-                if not visible and time.monotonic() - ui_started > 45:
+                if visible:
+                    heartbeat_last_seen = time.monotonic()
+                elif heartbeat_grace_expired(time.monotonic(), ui_started, heartbeat_last_seen, heartbeat_grace):
                     raise Unsafe('No fresh k6 UI heartbeat for this testid')
             atomic(control / 'heartbeat', str(int(time.time())))
             if cpu_verified:

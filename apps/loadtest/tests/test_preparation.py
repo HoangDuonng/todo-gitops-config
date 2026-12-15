@@ -159,6 +159,21 @@ class SafetyContract(unittest.TestCase):
                 else:
                     self.assertTrue((root / 'results/supervisor-stop.json').exists())
 
+    def test_heartbeat_grace_tracks_last_seen_not_run_start(self):
+        spec = importlib.util.spec_from_file_location('watchdog', APP / 'scripts/watchdog.py')
+        watchdog = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(watchdog)
+        expired = watchdog.heartbeat_grace_expired
+        # Never seen: grace runs from the first started-check (startup case).
+        self.assertFalse(expired(144, 100, None, 45))
+        self.assertTrue(expired(146, 100, None, 45))
+        self.assertFalse(expired(10**9, None, None, 45))
+        # Seen mid-run: disappearance right after the last fresh heartbeat
+        # is the end-of-run stale-marker case, not a lost guard.
+        self.assertFalse(expired(210, 100, 200, 45))
+        self.assertFalse(expired(245, 100, 200, 45))
+        self.assertTrue(expired(246, 100, 200, 45))
+
     def test_gate_stop_and_stale_data_over_http(self):
         # Test the watchdog process's external contract, not its helper calls.
         state = {'fault': None, 'ready': False}
@@ -207,11 +222,16 @@ class SafetyContract(unittest.TestCase):
                         rows += point(metric, value, db_system='todo-mysql-lab')
                     data = {'resultType': 'vector', 'result': [] if state['fault'] == 'missing' else rows}
                 elif state.get('heartbeat'):
-                    # Two legitimate series for one testid: setup-style (no
-                    # scenario) plus VU-style. The guard must accept either.
-                    rows += point('k6_lab_heartbeat', time.time(), testid='fixture')
-                    rows += point('k6_lab_heartbeat', time.time(), testid='fixture', scenario='list_tasks')
-                    data = {'resultType': 'vector', 'result': rows}
+                    state['heartbeat_queries'] = state.get('heartbeat_queries', 0) + 1
+                    if state.get('heartbeat_gone'):
+                        # k6 exit stale marker: series vanishes at end of run.
+                        data = {'resultType': 'vector', 'result': []}
+                    else:
+                        # Two legitimate series for one testid: setup-style (no
+                        # scenario) plus VU-style. The guard must accept either.
+                        rows += point('k6_lab_heartbeat', time.time(), testid='fixture')
+                        rows += point('k6_lab_heartbeat', time.time(), testid='fixture', scenario='list_tasks')
+                        data = {'resultType': 'vector', 'result': rows}
                 else:
                     data = {'resultType': 'vector', 'result': []}  # UI heartbeat absent.
                 self.wfile.write(json.dumps({'status': 'success', 'data': data}).encode())
@@ -219,13 +239,15 @@ class SafetyContract(unittest.TestCase):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', None):
+            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'heartbeat-end', None):
                 with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     (root / 'initialized').touch()
                     state['fault'] = fault
-                    state['heartbeat'] = fault is None
-                    if fault is None:
+                    state['heartbeat'] = fault in (None, 'heartbeat-end')
+                    state['heartbeat_gone'] = False
+                    state['heartbeat_queries'] = 0
+                    if fault in (None, 'heartbeat-end'):
                         (root / 'started').touch()
                     env = dict(os.environ, PROMETHEUS_URL=f'http://127.0.0.1:{server.server_port}',
                                CONTROL_DIR=directory, RESULTS_DIR=directory, RUN_ID='fixture',
@@ -235,9 +257,27 @@ class SafetyContract(unittest.TestCase):
                                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     try:
                         deadline = time.monotonic() + 10
-                        while not (root / ('stop' if fault else 'ready')).exists() and time.monotonic() < deadline:
+                        wait_for = 'stop' if fault not in (None, 'heartbeat-end') else 'ready'
+                        while not (root / wait_for).exists() and time.monotonic() < deadline:
                             time.sleep(.05)
-                        if fault:
+                        if fault == 'heartbeat-end':
+                            # Heartbeat seen during the run, then the series
+                            # disappears (k6-exit stale marker) just before
+                            # the supervisor signals done: must not stop.
+                            self.assertTrue((root / 'ready').exists())
+                            baseline = state.get('heartbeat_queries', 0)
+                            state['heartbeat_gone'] = True
+                            deadline = time.monotonic() + 15
+                            while state.get('heartbeat_queries', 0) <= baseline and time.monotonic() < deadline:
+                                time.sleep(.05)
+                            self.assertGreater(state.get('heartbeat_queries', 0), baseline)
+                            time.sleep(2)
+                            self.assertIsNone(process.poll())
+                            self.assertFalse((root / 'stop').exists())
+                            (root / 'done').touch()
+                            stdout, stderr = process.communicate(timeout=15)
+                            self.assertEqual(process.returncode, 0, stdout + stderr)
+                        elif fault:
                             stdout, stderr = process.communicate(timeout=5)
                             self.assertEqual(process.returncode, 97, stdout + stderr)
                             self.assertFalse((root / 'ready').exists())
