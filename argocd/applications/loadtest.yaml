@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Disarmed while exporting baseline-02 evidence; no load Job is rendered.
+      # One approved baseline after read-only validation; no automatic follow-on.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-baseline-02
-          runId: baseline-02
-          configRevision: "26fae7c"
-          uiConfirmed: false
+          enabled: true
+          jobName: k6-baseline-03
+          runId: baseline-03
+          configRevision: "a4221172fd800096672f8d3dbec0a70c7c8d4158"
+          uiConfirmed: true
           profile: baseline
-          uiDataVerified: false
+          uiDataVerified: true
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
