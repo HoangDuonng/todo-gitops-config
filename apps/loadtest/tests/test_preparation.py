@@ -159,6 +159,51 @@ class SafetyContract(unittest.TestCase):
                 else:
                     self.assertTrue((root / 'results/supervisor-stop.json').exists())
 
+    @unittest.skipUnless(shutil.which('sh'), 'Requires POSIX shell')
+    def test_supervisor_waits_for_delayed_safe_gate_but_stays_fail_closed(self):
+        # Advance only the supervisor's startup sleeps, without API traffic.
+        # A real startup includes a 30s KSM delay and two distinct CPU scrapes;
+        # the safe gate can legitimately arrive after the old 60s cutoff.
+        for mode in ('delayed-ready', 'never-ready', 'stop-while-waiting'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                control = root / 'control'
+                control.mkdir()
+                binary = root / 'bin'
+                binary.mkdir()
+                fake = binary / 'k6'
+                fake.write_text('#!/bin/sh\ntouch "$CONTROL_DIR/fake-started"\nexit 99\n')
+                fake.chmod(0o755)
+                sleep = binary / 'sleep'
+                sleep.write_text('''#!/bin/sh
+if [ -f "$CONTROL_DIR/started" ]; then exec /bin/sleep "$@"; fi
+ticks=$(cat "$CONTROL_DIR/ticks" 2>/dev/null || echo 0)
+ticks=$((ticks + 1))
+printf '%s' "$ticks" > "$CONTROL_DIR/ticks"
+if [ "$ticks" -eq 70 ]; then
+  if [ "$FIXTURE_MODE" = delayed-ready ]; then
+    date +%s > "$CONTROL_DIR/heartbeat"
+    touch "$CONTROL_DIR/ready"
+  elif [ "$FIXTURE_MODE" = stop-while-waiting ]; then
+    printf '%s' '{"reason":"low RAM"}' > "$CONTROL_DIR/stop"
+  fi
+fi
+''')
+                sleep.chmod(0o755)
+                env = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ['PATH'],
+                           CONTROL_DIR=str(control), RESULTS_DIR=str(root / 'results'), FIXTURE_MODE=mode)
+                result = subprocess.run(['sh', str(APP / 'scripts/run.sh')], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 99 if mode == 'delayed-ready' else 97,
+                                 result.stdout + result.stderr)
+                self.assertEqual((control / 'fake-started').exists(), mode == 'delayed-ready')
+                self.assertTrue((control / 'done').exists())
+                if mode == 'stop-while-waiting':
+                    self.assertEqual(json.loads((root / 'results/safety-stop.json').read_text())['reason'], 'low RAM')
+                elif mode == 'never-ready':
+                    self.assertIn('startup gate timeout',
+                                  json.loads((root / 'results/supervisor-stop.json').read_text())['reason'])
+
     def test_heartbeat_grace_tracks_last_seen_not_run_start(self):
         spec = importlib.util.spec_from_file_location('watchdog', APP / 'scripts/watchdog.py')
         watchdog = importlib.util.module_from_spec(spec)

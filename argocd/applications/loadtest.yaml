@@ -10,11 +10,11 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-04 stopped before traffic; disarm and export evidence read-only.
+      # Baseline-04 evidence exported; retain storage with all execution off.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-baseline-04

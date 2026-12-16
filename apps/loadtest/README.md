@@ -75,6 +75,11 @@ is added to the watchdog. It queries the internal Prometheus read-only.
   every1s: missing/older than15s or explicit stop => interrupt k6, force kill after
   at most10s grace. Watchdog death/OOM is therefore fail-closed while the supervisor
   can still run. No Kubernetes API request is needed to stop traffic.
+- Before k6 starts, the supervisor waits at most120s for the safe gate: this
+  budget includes the watchdog's30s inventory delay, a distinct CPU scrape within
+  the unchanged45s freshness window, query/poll time and margin. No API load runs
+  during this wait. Missing ready still exits97; timeout is identified separately
+  in supervisor-stop.json and container logs. A guard stop remains immediate.
 - Keep the actual k6 exit in `exit-code.txt`; supervisor/guard safety failure is
   exit97 and a separate `supervisor-stop.json` / `safety-stop.json`. A safety stop
   makes the report INVALID even if k6 exited0. A failed preflight has no fabricated

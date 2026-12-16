@@ -8,16 +8,25 @@ pid=''
 stopped=0
 interrupt() {
   stopped=1
-  printf '%s\n' '{"event":"safety_stop","reason":"supervisor interrupted or guard lost"}' > "$RESULTS_DIR/supervisor-stop.json"
+  # Reasons come only from the fixed strings below, never API/credential data.
+  printf '{"event":"safety_stop","reason":"%s"}\n' "${1:-supervisor interrupted or guard lost}" > "$RESULTS_DIR/supervisor-stop.json"
+  cat "$RESULTS_DIR/supervisor-stop.json" >&2
   if [ -n "$pid" ]; then
     kill -INT "$pid" 2>/dev/null || true
   fi
 }
 trap interrupt INT TERM
 attempt=0
+# Allow the watchdog's 30s inventory delay, a distinct fresh CPU scrape
+# (up to 45s), query/poll time and margin. No traffic runs during this wait;
+# freshness, the two-scrape CPU gate and post-start heartbeat remain unchanged.
 while [ ! -f "$control/ready" ]; do
-  if [ -f "$control/stop" ] || [ "$attempt" -ge 60 ] || [ "$stopped" -ne 0 ]; then
-    interrupt
+  if [ -f "$control/stop" ] || [ "$attempt" -ge 120 ] || [ "$stopped" -ne 0 ]; then
+    if [ "$attempt" -ge 120 ] && [ ! -f "$control/stop" ] && [ "$stopped" -eq 0 ]; then
+      interrupt 'startup gate timeout after 120s'
+    else
+      interrupt
+    fi
     [ ! -f "$control/stop" ] || cp "$control/stop" "$RESULTS_DIR/safety-stop.json"
     touch "$control/done"
     exit 97
