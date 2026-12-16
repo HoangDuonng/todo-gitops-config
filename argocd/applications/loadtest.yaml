@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # One user-approved baseline-04; seed/export remain disabled.
+      # Baseline-04 stopped before traffic; disarm and export evidence read-only.
       values: |
         results:
           enabled: true
-          exportEnabled: false
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-04
           runId: baseline-04
           configRevision: "0c6b4a1d22894d35283dea97b7099cdc0a1d8562"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
-          uiDataVerified: true
+          uiDataVerified: false
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
