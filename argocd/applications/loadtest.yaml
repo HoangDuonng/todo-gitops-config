@@ -10,18 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-07: user-approved after the COUNT opt-in image rollout and a
-      # clean read-only preflight; no further changes during this run.
+      # Baseline-07 aborted in setup (dataset check required total before the
+      # script fix). Disarmed to prune the Failed Job/Pod before baseline-08.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-07
           runId: baseline-07
           configRevision: "c5f132151b9414006cee22cbdfda29cb881cd097"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
           uiDataVerified: true
   destination:
