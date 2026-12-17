@@ -28,7 +28,7 @@ config:
   grpcPortUser: "3201"
   ginPortTask: "3300"
 
-# Off until values-step03.yaml is explicitly included after approval.
+# Default off; values-step03.yaml (included by the todo-app Application) enables the pool guardrail.
 databasePool:
   enabled: false
   logLevel: info

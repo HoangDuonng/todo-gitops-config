@@ -1,5 +1,6 @@
-# Candidate only: NOT included by argocd/applications/todo.yaml.
-# Review and explicitly activate before collecting either baseline.
+# Step03 pool guardrail: included by argocd/applications/todo.yaml after the
+# baseline-05 max_connections safety stop. Budget: 9 DB pods x maxOpen 6 = 54
+# steady, plus exporter/seed, reserving >= 20 under max_connections=100.
 databasePool:
   enabled: true
   logLevel: info
