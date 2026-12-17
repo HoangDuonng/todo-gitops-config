@@ -2,6 +2,10 @@
 # Two-container handshake: no load before a safe snapshot, stop on lost guard.
 set -u
 control=${CONTROL_DIR:-/control}
+startup_only=0
+if [ "${PROFILE:-}" = "startup" ]; then
+  startup_only=1
+fi
 mkdir "$RESULTS_DIR" || { touch "$control/done"; exit 1; }
 touch "$control/initialized"
 pid=''
@@ -34,6 +38,13 @@ while [ ! -f "$control/ready" ]; do
   sleep 1
   attempt=$((attempt + 1))
 done
+if [ "$startup_only" -eq 1 ]; then
+  # Startup verification only: never touch started or launch k6, so the
+  # watchdog does not require a k6 heartbeat and no Todo API/credentials are used.
+  printf '{"event":"startup_verified","attempts":%s}\n' "$attempt" >&2
+  touch "$control/done"
+  exit 0
+fi
 touch "$control/started"
 k6 run --out "json=$RESULTS_DIR/samples.json" --out experimental-prometheus-rw /scripts/loadtest.js &
 pid=$!

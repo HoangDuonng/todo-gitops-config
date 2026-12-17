@@ -85,6 +85,29 @@ is added to the watchdog. It queries the internal Prometheus read-only.
   makes the report INVALID even if k6 exited0. A failed preflight has no fabricated
   k6 exit/summary. Existing run directories are never overwritten.
 
+### Startup verification profile — Pod gate proof, no Todo traffic
+
+`run.profile=startup` is a separate explicit approval to prove the safety-gate
+startup path in a real Pod. It is not a load run and does not replace probe/UI
+data verification. The chart still requires `run.enabled=true`,
+`results.enabled=true`, `exportEnabled=false`, a new `runId`/`jobName`, the same
+five-node inventory and `run.uiConfirmed=true` after the UI stop;
+`uiDataVerified` is not required because no Todo data or UI heartbeat runs.
+
+- `run.sh` waits for `/control/ready` with the same 120s budget and unchanged
+  watchdog/freshness/CPU/floors. On ready it logs
+  `{"event":"startup_verified","attempts":N}`, touches `/control/done` and exits
+ 0 without touching `/control/started` or launching k6. The watchdog therefore
+  requires no `k6_lab_heartbeat` and exits 0 on `done`; a guard stop still exits
+ 97 with `safety-stop.json`.
+- For this profile the k6 container omits `BASE_URL`, `TEST_EMAIL`,
+  `TEST_PASSWORD`/`loadtest-credentials` and remote-write env; no Todo API
+  request or credential is used. It writes no `exit-code.txt`, samples or
+  summary. Evidence is Job Complete, both container exits 0 and the log event
+  (capture from Rancher/kubectl logs before TTL/prune).
+- After the result, disarm and prune the startup-check Job separately like any
+  other run; never reuse its `runId` for probe/baseline.
+
 **Not a guarantee against OOM/node freeze:** normal scrape30s + polling/transport
 and shutdown delay remain; kernel pressure can happen between samples, and both
 containers may be starved together. Keep operator observation/emergency stop and

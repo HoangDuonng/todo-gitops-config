@@ -60,6 +60,31 @@ class ManifestContracts(unittest.TestCase):
         approved = render(APP, '--set', flags + ',run.uiDataVerified=true', '--set-json', 'safety.nodes=' + json.dumps(NODES))
         self.assertEqual(approved.returncode, 0, approved.stderr)
 
+    def test_startup_profile_has_no_k6_run_or_todo_credentials(self):
+        common = ('run.enabled=true,results.enabled=true,run.configRevision=review,'
+                  'run.profile=startup,run.jobName=k6-startup-01,run.runId=startup-01')
+        rendered = render(APP, '--set', common + ',run.uiConfirmed=true',
+                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        jobs = [d for d in yaml.safe_load_all(rendered.stdout) if d and d['kind'] == 'Job']
+        self.assertEqual(len(jobs), 1)
+        containers = {c['name']: c for c in jobs[0]['spec']['template']['spec']['containers']}
+        self.assertEqual(set(containers), {'k6', 'watchdog'})
+        env = {e['name']: e.get('value') for e in containers['k6']['env']}
+        self.assertEqual(env['PROFILE'], 'startup')
+        self.assertEqual(env['RESULTS_DIR'], '/results/startup-01')
+        for name in ('BASE_URL', 'TEST_EMAIL', 'TEST_PASSWORD', 'K6_PROMETHEUS_RW_SERVER_URL'):
+            self.assertNotIn(name, env)
+        self.assertNotIn('valueFrom', json.dumps(containers['k6']['env']))
+        self.assertNotIn('loadtest-credentials', rendered.stdout)
+        # Explicit UI approval and the five-node inventory are still required;
+        # no uiDataVerified flag is needed because no Todo data/heartbeat runs.
+        missing_ui = render(APP, '--set', common, '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertNotEqual(missing_ui.returncode, 0)
+        unknown = render(APP, '--set', common.replace('profile=startup', 'profile=unknown') + ',run.uiConfirmed=true',
+                         '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertNotEqual(unknown.returncode, 0)
+
     def test_pool_opt_in_preserves_three_replicas_and_rejects_trace(self):
         chart = ROOT / 'apps/todo-app'
         common = ['-f', str(chart / 'values-mysql-lab.yaml')]
@@ -158,6 +183,33 @@ class SafetyContract(unittest.TestCase):
                     self.assertEqual((root / 'results/exit-code.txt').read_text().strip(), '99')
                 else:
                     self.assertTrue((root / 'results/supervisor-stop.json').exists())
+
+    @unittest.skipUnless(Path('C:/Program Files/Git/bin/bash.exe').exists() or shutil.which('sh'), 'Requires POSIX shell')
+    def test_startup_check_profile_never_launches_k6(self):
+        shell = 'C:/Program Files/Git/bin/bash.exe' if os.name == 'nt' else shutil.which('sh')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            control = root / 'control'
+            control.mkdir()
+            binary = root / 'bin'
+            binary.mkdir()
+            fake = binary / 'k6'
+            fake.write_text('#!/bin/sh\ntouch "$CONTROL_DIR/fake-started"\nexit 99\n')
+            fake.chmod(0o755)
+            (control / 'ready').touch()
+            env = dict(os.environ, CONTROL_DIR=control.as_posix(),
+                       RESULTS_DIR=(root / 'results').as_posix(), PROFILE='startup')
+            result = subprocess.run([shell, '-c', 'export PATH="$(cd "$1" && pwd):$PATH"; exec sh "$2"', '--',
+                                     binary.as_posix(), (APP / 'scripts/run.sh').as_posix()],
+                                    env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((control / 'fake-started').exists())
+            self.assertFalse((control / 'started').exists())
+            self.assertTrue((control / 'done').exists())
+            self.assertIn('"event":"startup_verified"', result.stderr)
+            for name in ('exit-code.txt', 'samples.json', 'summary.json',
+                         'supervisor-stop.json', 'safety-stop.json'):
+                self.assertFalse((root / 'results' / name).exists(), name)
 
     @unittest.skipUnless(shutil.which('sh'), 'Requires POSIX shell')
     def test_supervisor_waits_for_delayed_safe_gate_but_stays_fail_closed(self):

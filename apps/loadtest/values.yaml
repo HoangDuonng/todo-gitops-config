@@ -26,7 +26,9 @@ run:
   configRevision: "bf189a9"
   # Explicit human UI readiness is per run; cleared on disarm.
   uiConfirmed: false
-  # Never an automatic baseline follow-on.
+  # Never an automatic baseline follow-on. Allowed: probe, baseline, startup.
+  # startup runs only the safety-gate wait in a Pod, with no k6/Todo traffic,
+  # no Todo credentials, and no uiDataVerified requirement.
   profile: probe
   uiDataVerified: false
   image: grafana/k6:0.54.0

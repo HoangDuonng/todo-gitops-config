@@ -8,8 +8,11 @@
 {{- if or (not .Values.run.uiConfirmed) (ne (len .Values.safety.nodes) 5) }}
 {{- fail "run requires explicit UI readiness and the five-node safety inventory" }}
 {{- end }}
-{{- if or (not (has .Values.run.profile (list "probe" "baseline"))) (and (eq .Values.run.profile "baseline") (not .Values.run.uiDataVerified)) }}
-{{- fail "use probe first; baseline requires user-confirmed UI data from that probe" }}
+{{- if not (has .Values.run.profile (list "probe" "baseline" "startup")) }}
+{{- fail "use profile probe, baseline or startup" }}
+{{- end }}
+{{- if and (eq .Values.run.profile "baseline") (not .Values.run.uiDataVerified) }}
+{{- fail "baseline requires user-confirmed UI data from a probe" }}
 {{- end }}
 apiVersion: batch/v1
 kind: Job
@@ -48,6 +51,7 @@ spec:
           image: {{ .Values.run.image | quote }}
           command: [sh, /scripts/run.sh]
           env:
+            {{- if ne .Values.run.profile "startup" }}
             - name: K6_PROMETHEUS_RW_SERVER_URL
               value: {{ printf "%s/api/v1/write" (trimSuffix "/" .Values.safety.prometheusUrl) | quote }}
             - name: K6_PROMETHEUS_RW_TREND_STATS
@@ -58,6 +62,7 @@ spec:
               value: "true"
             - name: BASE_URL
               value: {{ .Values.run.baseUrl | quote }}
+            {{- end }}
             - name: PROFILE
               value: {{ .Values.run.profile | quote }}
             - name: RUN_ID
@@ -66,6 +71,7 @@ spec:
               value: {{ .Values.run.configRevision | quote }}
             - name: RESULTS_DIR
               value: /results/{{ .Values.run.runId }}
+            {{- if ne .Values.run.profile "startup" }}
             - name: TEST_EMAIL
               value: loadtest@example.com
             - name: TEST_PASSWORD
@@ -73,6 +79,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.run.existingSecret }}
                   key: password
+            {{- end }}
           resources:
             {{- toYaml .Values.run.resources | nindent 12 }}
           securityContext:
