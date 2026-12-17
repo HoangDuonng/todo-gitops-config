@@ -10,18 +10,17 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-05 safety-stopped (MySQL max_connections). Disarmed after
-      # evidence export; Job/Pod pruned, results PVC/credentials retained.
+      # Baseline-06: user-approved after connection-budget fix and clean preflight.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-baseline-05
-          runId: baseline-05
-          configRevision: "2f730635ce07a6df5a4583e1874c061e83b0b433"
-          uiConfirmed: false
+          enabled: true
+          jobName: k6-baseline-06
+          runId: baseline-06
+          configRevision: "bd3f3f8448ea292b4c8bfd1ab47d2bfe22efa659"
+          uiConfirmed: true
           profile: baseline
           uiDataVerified: true
   destination:
