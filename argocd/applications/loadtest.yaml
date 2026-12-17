@@ -10,17 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-06: user-approved after connection-budget fix and clean preflight.
+      # Baseline-06 safety-stopped (MySQL CPU); evidence saved. Disarmed to prune
+      # the Failed Job/Pod before baseline-07; PVC/credentials retained.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-06
           runId: baseline-06
           configRevision: "bd3f3f8448ea292b4c8bfd1ab47d2bfe22efa659"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
           uiDataVerified: true
   destination:
