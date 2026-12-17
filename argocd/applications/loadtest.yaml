@@ -10,18 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-09: user-approved second run with the same measured config as
-      # baseline-08 (same configRevision); no changes during this run.
+      # Evidence export for completed baseline-08/09: jobs disarmed, read-only
+      # results reader enabled. Disable export and delete the reader after copy.
       values: |
         results:
           enabled: true
-          exportEnabled: false
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-baseline-09
           runId: baseline-09
           configRevision: "f30e29eca2e7ebaf21180826f2942b4e24f51f66"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
           uiDataVerified: true
   destination:
