@@ -6,7 +6,10 @@ userService:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
 taskService:
   image:
-    tag: b162ab385b13967dead9e216ac9989952b2b1acf
+    # Temporary public Docker Hub image while the OCI trial blocks OCIR push.
+    # Revert to OCIR repository/tag after the lab; delete the Docker Hub repo.
+    repository: docker.io/hoangduonng/todo-task-service
+    tag: a5cb45d
 todoFe:
   image:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
