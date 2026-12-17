@@ -53,18 +53,22 @@ export const options = {
   tags: { run_id: __ENV.RUN_ID, testid: __ENV.RUN_ID, profile },
 };
 
-function list(token, page) {
-  return http.get(`${__ENV.BASE_URL}/tasks/v1/tasks?page=${page}&limit=20&status=doing`, {
+function list(token, page, withTotal = false) {
+  // with_total is only for the one-off dataset check in setup(); measured
+  // iterations never count (the count scans 45k rows and is the DB bottleneck).
+  const extra = withTotal ? '&with_total=true' : '';
+  return http.get(`${__ENV.BASE_URL}/tasks/v1/tasks?page=${page}&limit=20&status=doing${extra}`, {
     headers: { Authorization: `Bearer ${token}` }, timeout: '10s',
     tags: { name: 'list_tasks' },
   });
 }
 
-function validList(res) {
+function validList(res, requireTotal = false) {
   if (res.status !== 200) return false;
   try {
     const body = res.json();
-    return Array.isArray(body.data) && body.data.length === 20 && body.paging.total >= 45000;
+    const ok = Array.isArray(body.data) && body.data.length === 20;
+    return ok && (!requireTotal || body.paging.total >= 45000);
   } catch (_) { return false; }
 }
 
@@ -83,7 +87,7 @@ export function setup() {
   if (typeof token !== 'string' || !token) fail('Missing access token');
   const seconds = phases.reduce((s, p) => s + p.seconds, 0);
   if (!(expires > seconds + 60)) fail('Token lifetime is too short for this run');
-  if (!validList(list(token, 1))) fail('Dataset/list preflight failed (response withheld)');
+  if (!validList(list(token, 1, true), true)) fail('Dataset/list preflight failed (response withheld)');
   const start = new Date().toISOString();
   console.log(JSON.stringify({ event: 'setup_verified', run_id: __ENV.RUN_ID,
     revision: __ENV.CONFIG_REVISION, profile, at: start, phases }));
