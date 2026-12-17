@@ -10,16 +10,16 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-08: user-approved rerun after the setup-only total check fix
-      # and a clean read-only preflight; no further changes during this run.
+      # Baseline-09: user-approved second run with the same measured config as
+      # baseline-08 (same configRevision); no changes during this run.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
           enabled: true
-          jobName: k6-baseline-08
-          runId: baseline-08
+          jobName: k6-baseline-09
+          runId: baseline-09
           configRevision: "f30e29eca2e7ebaf21180826f2942b4e24f51f66"
           uiConfirmed: true
           profile: baseline
