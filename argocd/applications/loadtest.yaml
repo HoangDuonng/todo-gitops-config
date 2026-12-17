@@ -10,17 +10,17 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # One user-approved startup-only Pod gate check; no k6/Todo traffic.
+      # Startup-check-01 verified in Pod; evidence exported, keep execution off.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: true
+          enabled: false
           jobName: k6-startup-01
           runId: startup-01
           configRevision: "2f730635ce07a6df5a4583e1874c061e83b0b433"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: startup
           uiDataVerified: false
   destination:
