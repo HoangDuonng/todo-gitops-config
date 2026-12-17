@@ -277,6 +277,11 @@ fi
 
         def point(metric, value, **labels):
             timestamp = time.time() - (46 if state['fault'] == 'stale' else 1)
+            if state['fault'] in ('stale-resources-ok', 'stale-resources-old') and (
+                    metric.startswith('container_') or metric.startswith('kube_pod_container')):
+                # cAdvisor samples carry housekeeping timestamps: 60s is normal
+                # lag, 91s must still stop. Node/DB series stay fresh.
+                timestamp = time.time() - (60 if state['fault'] == 'stale-resources-ok' else 91)
             if state.get('transit_expiry'):
                 timestamp = time.time() - 44.9
             if state['fault'] == 'stale':
@@ -350,7 +355,7 @@ fi
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'transit-expiry', 'transit-expiry-persistent', 'cpu-high', 'cpu-reset', 'cpu-scrapes', 'heartbeat-end', None):
+            for fault in ('low-ram', 'limit', 'oom', 'connections', 'missing', 'stale', 'stale-resources-ok', 'stale-resources-old', 'transit-expiry', 'transit-expiry-persistent', 'cpu-high', 'cpu-reset', 'cpu-scrapes', 'heartbeat-end', None):
                 with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     (root / 'initialized').touch()
@@ -372,13 +377,13 @@ fi
                                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                     try:
                         deadline = time.monotonic() + 18
-                        wait_for = 'stop' if fault not in (None, 'heartbeat-end', 'cpu-scrapes', 'transit-expiry') else 'ready'
+                        wait_for = 'stop' if fault not in (None, 'heartbeat-end', 'cpu-scrapes', 'transit-expiry', 'stale-resources-ok') else 'ready'
                         while not (root / wait_for).exists() and time.monotonic() < deadline:
                             if fault in ('cpu-scrapes', 'cpu-high', 'cpu-reset') and state['cpu_polls'] < 3:
                                 self.assertFalse((root / 'ready').exists(), 'Repeated scrape must not unlock traffic')
                             time.sleep(.05)
-                        if fault in ('cpu-scrapes', 'transit-expiry'):
-                            self.assertTrue((root / 'ready').exists(), '34% CPU across distinct scrapes is safe')
+                        if fault in ('cpu-scrapes', 'transit-expiry', 'stale-resources-ok'):
+                            self.assertTrue((root / 'ready').exists(), 'Safe snapshot expected without stop')
                             self.assertFalse((root / 'stop').exists())
                             (root / 'done').touch()
                             stdout, stderr = process.communicate(timeout=10)
@@ -417,6 +422,14 @@ fi
                                 self.assertLessEqual(diagnostic['received'], diagnostic['checked'])
                                 self.assertLess(diagnostic['sample_timestamp'], diagnostic['query_started'])
                                 self.assertNotIn('credential-canary', record + stdout + stderr)
+                            elif fault == 'stale-resources-old':
+                                record = (root / 'safety-stop.json').read_text()
+                                reason = json.loads(record)['reason']
+                                diagnostic = json.loads(reason.split(': ', 1)[1])
+                                self.assertTrue(diagnostic['metric'].startswith(
+                                    ('container_', 'kube_pod_container')), diagnostic['metric'])
+                                self.assertEqual(diagnostic['max_age_seconds'], 90)
+                                self.assertGreater(diagnostic['age_seconds'], 90)
                         else:
                             self.assertTrue((root / 'ready').exists())
                             # A safe initial snapshot must NOT mask a later memory drop.

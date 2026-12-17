@@ -166,7 +166,11 @@ def main():
             raise Unsafe('Remote-write receiver not enabled')
         while not (control / 'done').exists():
             nodes = query(base, '{__name__=~"node_memory_MemAvailable_bytes|node_filesystem_avail_bytes|kube_node_status_condition|kube_node_info"}', 45)
-            resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|ingress-nginx|kube-system",container!="",container!="POD"}', 45)
+            # Kubelet/cAdvisor is scraped every 30s with honor_timestamps, so a
+            # container sample can legitimately be ~50s old. Keep 45s for the
+            # node and DB queries, but bound the container query at 90s so one
+            # delayed cAdvisor housekeeping timestamp is not a false stop.
+            resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|ingress-nginx|kube-system",container!="",container!="POD"}', 90)
             database = query(base, '{__name__=~"mysql_up|mysql_global_status_threads_connected|mysql_global_variables_max_connections",db_system="todo-mysql-lab"}', 45)
             evaluate(nodes, resources, database, config)
             cpu = [r for r in resources.get('container_cpu_usage_seconds_total', [])

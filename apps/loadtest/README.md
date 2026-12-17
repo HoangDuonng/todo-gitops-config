@@ -54,9 +54,11 @@ is added to the watchdog. It queries the internal Prometheus read-only.
 
 - Before any API traffic: require an explicit inventory of all five node names,
   roles, fresh node/container/DB signals and an enabled remote-write receiver.
-  A missing node/signal, timestamp older than45s, non-finite value, failed query
+  A missing node/signal, stale timestamp, non-finite value, failed query
   or unsafe value blocks startup. Metric timestamps are checked with
-  the latest raw sample from `selector[45s]` (`[30s]` for heartbeat), not the
+  the latest raw sample: `selector[45s]` for node and DB series, `selector[90s]`
+  for the container query because kubelet/cAdvisor is scraped every30s with
+  honored housekeeping timestamps (`[30s]` for heartbeat), never the
   instant-expression evaluation timestamp. CPU deltas use the exact original
   scrape timestamps; repeated polls of the same scrape do not unlock startup.
 - Proposed floors: master2048MiB, infra1024MiB, each worker768MiB MemAvailable;
@@ -77,7 +79,7 @@ is added to the watchdog. It queries the internal Prometheus read-only.
   can still run. No Kubernetes API request is needed to stop traffic.
 - Before k6 starts, the supervisor waits at most120s for the safe gate: this
   budget includes the watchdog's30s inventory delay, a distinct CPU scrape within
-  the unchanged45s freshness window, query/poll time and margin. No API load runs
+  the freshness window (45s node/DB, 90s container), query/poll time and margin. No API load runs
   during this wait. Missing ready still exits97; timeout is identified separately
   in supervisor-stop.json and container logs. A guard stop remains immediate.
 - Keep the actual k6 exit in `exit-code.txt`; supervisor/guard safety failure is
@@ -293,7 +295,7 @@ container termination code and label incomplete evidence. No fabricated report.
 
 Before the next run, disarm export in Git and sync without pruning retained Jobs
 or the PVC. Delete only the disposable reader, require its deletion to complete,
-then query the watchdog's raw45s resource selector until no reader samples remain.
+then query the watchdog's raw resource selector (90s window) until no reader samples remain.
 Run the read-only safety preflight **after** this cleanup, not while the reader
 is still alive. KSM inventory can drop the deleted reader before its cAdvisor
 samples age out; a successful preflight before deletion does not cover that gap.
