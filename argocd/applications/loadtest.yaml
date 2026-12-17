@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Startup-check-01 verified in Pod; evidence exported, keep execution off.
+      # One user-approved baseline-05; seed/export remain disabled.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-startup-01
-          runId: startup-01
+          enabled: true
+          jobName: k6-baseline-05
+          runId: baseline-05
           configRevision: "2f730635ce07a6df5a4583e1874c061e83b0b433"
-          uiConfirmed: false
-          profile: startup
-          uiDataVerified: false
+          uiConfirmed: true
+          profile: baseline
+          uiDataVerified: true
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest
