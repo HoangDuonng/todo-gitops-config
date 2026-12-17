@@ -10,18 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Baseline-04 evidence exported; retain storage with all execution off.
+      # One user-approved startup-only Pod gate check; no k6/Todo traffic.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-baseline-04
-          runId: baseline-04
-          configRevision: "0c6b4a1d22894d35283dea97b7099cdc0a1d8562"
-          uiConfirmed: false
-          profile: baseline
+          enabled: true
+          jobName: k6-startup-01
+          runId: startup-01
+          configRevision: "2f730635ce07a6df5a4583e1874c061e83b0b433"
+          uiConfirmed: true
+          profile: startup
           uiDataVerified: false
   destination:
     server: https://kubernetes.default.svc
