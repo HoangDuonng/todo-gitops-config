@@ -164,6 +164,9 @@ spec:
         - podSelector:
             matchLabels:
               app: loadtest-seed
+        - podSelector:
+            matchLabels:
+              app: db-lab
       ports:
         - protocol: TCP
           port: 3306

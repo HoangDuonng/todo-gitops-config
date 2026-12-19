@@ -20,7 +20,7 @@ plugin, IAM, Terraform/Ansible change or managed-DB metric is used for this lab.
 - Requests 25m/64Mi, limits 200m/128Mi; one replica, Recreate rollout. Measure
   overhead. Recreate deliberately introduces a monitoring gap on restart, so no
   restart/credential rotation while collecting baseline.
-- Policy adds exporter/seed → MySQL; exporter egress only MySQL/DNS. Existing
+- Policy adds exporter/seed/db-lab → MySQL; exporter egress only MySQL/DNS. Existing
   `allow-monitoring` remains additive and allows other monitoring-namespace
   ingress. Do **not** claim exclusive isolation. Test expected allow/deny paths
   after separate approval; CNI being Ready is insufficient.
