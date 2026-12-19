@@ -209,14 +209,21 @@ invalid dataset → non-zero, no append/delete/reseed. No queries/indexes are tu
 Demo migrations may have inserted tasks for IDs1..3 before registration; a new
 account with any such partial data must stop, not silently overwrite or append.
 
-## Step 04 db-lab — read-only EXPLAIN measurement (local source only)
+## Step 04 db-lab — read-only EXPLAIN measurement (run, disarmed)
 
 Step04 adds a disarmed-by-default `dbLab` Job and the SQL ConfigMap
 `loadtest-db-lab` in namespace `todo-app` (files
 `scripts/db-lab-main.sql`, `scripts/db-lab-small-user.sql`). Default renders
 only ConfigMaps; no Job, no hook, no auto-sync. Enabling `dbLab.enabled=true`
 is manual-sync only, requires a fresh `dbLab.jobName`, and fails if `seed` or
-`run` is enabled at the same time.
+`run` is enabled at the same time. **Run 20/12/2026:** `db-lab-step04-02`
+completed in 5s on MySQL 8.4.13 (read-only; full log/evidence kept outside
+this repo); the Job was then disarmed and pruned, ConfigMaps/PVC/Secret were
+kept. Job `db-lab-step04-01` first failed with timeout 110 because the
+`mysql-lab-observers` NetworkPolicy in `apps/mysql-lab-monitoring` lacked the
+`app: db-lab` selector; commit `f9497d6` added it with a cross-chart contract
+test, and `08e8d87` reran the Job as `db-lab-step04-02`. The source stays
+disarmed (`dbLab.enabled: false`); a rerun needs a fresh `jobName`.
 
 - Credential: existing `todo-app/loadtest-seed-db` (`lab_seed`, TLS
   `VERIFY_IDENTITY`, `MAX_USER_CONNECTIONS 1`, SELECT on `tasks` and
@@ -233,9 +240,11 @@ is manual-sync only, requires a fresh `dbLab.jobName`, and fails if `seed` or
 - It changes no DB/index/app/replicas/pool/guard/PVC/Secret/ConfigMap data and
   makes no traffic. Before any live sync, stop for the UI check (Rancher
   `todo-app` Job/logs, Argo `loadtest`, Grafana DB/p95). After copying Job logs
-  to evidence, disarm and prune the db-lab Job separately; keep baseline-08/09
-  Jobs, PVC, Secrets and existing ConfigMaps untouched. This is local
-  preparation only — not yet committed, synced or run.
+  to evidence, disarm and prune the db-lab Job separately; keep the PVC,
+  Secrets, existing ConfigMaps and the `mysql-lab-observers` allowlist (with
+  its `db-lab` selector) untouched. Step04 measurement and decision (no
+  DB/app/index change; no re-baseline needed) are recorded in the lab
+  evidence (`docs` repo).
 
 ## Safe activation / UI stops — future, separate approvals
 
