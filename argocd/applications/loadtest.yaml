@@ -28,7 +28,7 @@ spec:
           # Step04 read-only EXPLAIN/SHOW measurement (one shot, no traffic).
           # Disarm and prune this Job after capturing logs.
           enabled: true
-          jobName: db-lab-step04-01
+          jobName: db-lab-step04-02
   destination:
     server: https://kubernetes.default.svc
     namespace: loadtest

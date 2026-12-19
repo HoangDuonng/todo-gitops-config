@@ -88,9 +88,19 @@ class ManifestContracts(unittest.TestCase):
                       'dbLab.enabled=true,run.enabled=true,results.enabled=true,run.configRevision=review'):
             self.assertNotEqual(render(APP, '--set', flags,
                                        '--set-json', 'safety.nodes=' + json.dumps(NODES)).returncode, 0)
-        for name in ('loadtest',):
-            app = yaml.safe_load((ROOT / 'argocd/applications' / f'{name}.yaml').read_text())
-            self.assertNotIn('dbLab:', app['spec']['source']['helm'].get('values', ''))
+        values = yaml.safe_load((APP / 'values.yaml').read_text())
+        self.assertFalse(values['dbLab']['enabled'])
+        self.assertFalse(values['seed']['enabled'])
+        # The db-lab pod speaks to MySQL as the same one-shot lab observer
+        # identity as the seed Job; keep the mysql-lab-observers policy aligned.
+        monitoring = render(ROOT / 'apps/mysql-lab-monitoring')
+        self.assertEqual(monitoring.returncode, 0, monitoring.stderr)
+        policy = next(d for d in yaml.safe_load_all(monitoring.stdout)
+                      if d and d['kind'] == 'NetworkPolicy'
+                      and d['metadata']['name'] == 'mysql-lab-observers')
+        allowed = {selector['podSelector']['matchLabels'].get('app')
+                   for rule in policy['spec']['ingress'] for selector in rule['from']}
+        self.assertTrue({'mysql-lab-exporter', 'loadtest-seed', 'db-lab'} <= allowed)
 
     def test_seed_run_export_exclusion_and_required_provenance(self):
         for flags in (
