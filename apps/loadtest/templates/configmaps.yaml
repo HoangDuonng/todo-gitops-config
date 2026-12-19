@@ -19,3 +19,14 @@ metadata:
 data:
   seed.sql: |
     {{- .Files.Get "scripts/seed.sql" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loadtest-db-lab
+  namespace: todo-app
+data:
+  main.sql: |
+    {{- .Files.Get "scripts/db-lab-main.sql" | nindent 4 }}
+  small-user.sql: |
+    {{- .Files.Get "scripts/db-lab-small-user.sql" | nindent 4 }}

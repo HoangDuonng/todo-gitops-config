@@ -33,10 +33,64 @@ class ManifestContracts(unittest.TestCase):
     def test_default_is_disarmed_and_apps_are_manual(self):
         result = render(APP)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([d['kind'] for d in yaml.safe_load_all(result.stdout) if d], ['ConfigMap', 'ConfigMap'])
+        self.assertEqual([d['kind'] for d in yaml.safe_load_all(result.stdout) if d],
+                         ['ConfigMap', 'ConfigMap', 'ConfigMap'])
         for name in ('loadtest', 'mysql-lab-monitoring'):
             app = yaml.safe_load((ROOT / 'argocd/applications' / f'{name}.yaml').read_text())
             self.assertNotIn('automated', app['spec']['syncPolicy'])
+
+    def test_db_lab_is_disarmed_read_only_and_exclusive(self):
+        default = render(APP)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        docs = [d for d in yaml.safe_load_all(default.stdout) if d]
+        self.assertNotIn('Job', [d['kind'] for d in docs])
+        configmap = next(d for d in docs
+                         if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'loadtest-db-lab')
+        self.assertEqual(configmap['metadata']['namespace'], 'todo-app')
+        for name in ('main.sql', 'small-user.sql'):
+            self.assertIn(name, configmap['data'])
+        self.assertIn('EXPLAIN ANALYZE', configmap['data']['main.sql'])
+        self.assertIn('SHOW INDEX FROM `todo-task`.`tasks`', configmap['data']['main.sql'])
+        self.assertIn('__LOADTEST_UID__', configmap['data']['main.sql'])
+        self.assertIn('__SMALL_UID__', configmap['data']['small-user.sql'])
+        # The SQL mounted into the Job must never contain a write/DDL statement.
+        for name in ('main.sql', 'small-user.sql'):
+            sql = '\n'.join(line.split('--', 1)[0] for line in configmap['data'][name].splitlines()).upper()
+            for forbidden in ('INSERT ', 'UPDATE ', 'DELETE ', 'ALTER ', 'DROP ', 'CREATE ', 'GRANT '):
+                self.assertNotIn(forbidden, sql)
+
+        rendered = render(APP, '--set', 'dbLab.enabled=true,dbLab.jobName=db-lab-step04-01')
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        jobs = [d for d in yaml.safe_load_all(rendered.stdout) if d and d['kind'] == 'Job']
+        self.assertEqual(len(jobs), 1)
+        job = jobs[0]
+        self.assertEqual(job['metadata']['name'], 'db-lab-step04-01')
+        self.assertEqual(job['metadata']['namespace'], 'todo-app')
+        self.assertEqual(job['spec']['backoffLimit'], 0)
+        self.assertEqual(job['spec']['template']['spec']['nodeSelector'], {'workload': 'infrastructure'})
+        self.assertNotIn('argocd.argoproj.io/hook', job['metadata'].get('annotations', {}))
+        pod = job['spec']['template']['spec']
+        self.assertFalse(pod['automountServiceAccountToken'])
+        self.assertEqual(pod['restartPolicy'], 'Never')
+        container = pod['containers'][0]
+        self.assertEqual(container['command'], ['sh', '-ec'])
+        self.assertNotIn('env', container)
+        volumes = {v['name']: v for v in pod['volumes']}
+        self.assertEqual(volumes['credentials']['secret']['secretName'], 'loadtest-seed-db')
+        self.assertEqual(volumes['ca']['secret']['secretName'], 'mysql-lab-tls')
+        self.assertEqual(volumes['sql']['configMap']['name'], 'loadtest-db-lab')
+        job_json = json.dumps(job)
+        for forbidden in ('app-secrets', 'MYSQL_ROOT_PASSWORD', 'MYSQL_PWD', '-p"'):
+            self.assertNotIn(forbidden, job_json)
+        self.assertIn('--defaults-extra-file', job_json)
+        self.assertIn('__LOADTEST_UID__', configmap['data']['main.sql'])
+        for flags in ('dbLab.enabled=true,seed.enabled=true',
+                      'dbLab.enabled=true,run.enabled=true,results.enabled=true,run.configRevision=review'):
+            self.assertNotEqual(render(APP, '--set', flags,
+                                       '--set-json', 'safety.nodes=' + json.dumps(NODES)).returncode, 0)
+        for name in ('loadtest',):
+            app = yaml.safe_load((ROOT / 'argocd/applications' / f'{name}.yaml').read_text())
+            self.assertNotIn('dbLab:', app['spec']['source']['helm'].get('values', ''))
 
     def test_seed_run_export_exclusion_and_required_provenance(self):
         for flags in (

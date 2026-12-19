@@ -1,0 +1,95 @@
+{{- if .Values.dbLab.enabled }}
+{{- if or .Values.seed.enabled .Values.run.enabled }}
+{{- fail "db-lab, seed and load must be separately approved; do not enable together" }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ required "dbLab.jobName is required" .Values.dbLab.jobName }}
+  namespace: todo-app
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  # Export the logs/evidence before this TTL; then disarm and prune separately.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: db-lab
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        workload: infrastructure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: db-lab
+          image: {{ .Values.dbLab.image | quote }}
+          command: [sh, -ec]
+          args:
+            - |
+              CNF=/etc/db-lab/my.cnf
+              mysql_batch() {
+                mysql --defaults-extra-file="$CNF" --batch --raw "$@"
+              }
+              mysql_scalar() {
+                mysql --defaults-extra-file="$CNF" --batch --skip-column-names "$@"
+              }
+              uid=$(mysql_scalar -e "SELECT user_id FROM \`todo-auth\`.auths WHERE email = 'loadtest@example.com' LIMIT 2")
+              case "$uid" in
+                ''|0|*[!0-9]*) echo 'db-lab: loadtest user_id must resolve to exactly one positive numeric id' >&2; exit 1 ;;
+              esac
+              small_uid=$(mysql_scalar -e "SELECT user_id FROM \`todo-task\`.tasks WHERE user_id <> $uid GROUP BY user_id ORDER BY COUNT(*) ASC LIMIT 1")
+              case "$small_uid" in
+                '') ;;
+                *[!0-9]*) echo 'db-lab: unexpected non-numeric small user_id' >&2; exit 1 ;;
+              esac
+              sed "s/__LOADTEST_UID__/$uid/g" /sql/main.sql | mysql_batch
+              if [ -n "$small_uid" ]; then
+                sed "s/__SMALL_UID__/$small_uid/g" /sql/small-user.sql | mysql_batch
+              else
+                echo '=== 7. small user skipped: no non-loadtest user with task rows ==='
+              fi
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: credentials
+              mountPath: /etc/db-lab
+              readOnly: true
+            - name: ca
+              mountPath: /etc/mysql-ca
+              readOnly: true
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ .Values.dbLab.existingSecret }}
+            defaultMode: 0440
+        - name: ca
+          secret:
+            secretName: mysql-lab-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: sql
+          configMap:
+            name: loadtest-db-lab
+{{- end }}

@@ -209,6 +209,34 @@ invalid dataset → non-zero, no append/delete/reseed. No queries/indexes are tu
 Demo migrations may have inserted tasks for IDs1..3 before registration; a new
 account with any such partial data must stop, not silently overwrite or append.
 
+## Step 04 db-lab — read-only EXPLAIN measurement (local source only)
+
+Step04 adds a disarmed-by-default `dbLab` Job and the SQL ConfigMap
+`loadtest-db-lab` in namespace `todo-app` (files
+`scripts/db-lab-main.sql`, `scripts/db-lab-small-user.sql`). Default renders
+only ConfigMaps; no Job, no hook, no auto-sync. Enabling `dbLab.enabled=true`
+is manual-sync only, requires a fresh `dbLab.jobName`, and fails if `seed` or
+`run` is enabled at the same time.
+
+- Credential: existing `todo-app/loadtest-seed-db` (`lab_seed`, TLS
+  `VERIFY_IDENTITY`, `MAX_USER_CONNECTIONS 1`, SELECT on `tasks` and
+  `(user_id,email)` on `auths`). No root/app secret, no secret printed, no
+  password on the command line; the client reads `/etc/db-lab/my.cnf`.
+- The Job resolves `loadtest@example.com`'s numeric `user_id` (fail-fast unless
+  exactly one positive numeric id), lists the dataset by status, prints
+  `SHOW INDEX`, and runs `EXPLAIN` + `EXPLAIN ANALYZE` for: the `with_total=true`
+  `COUNT(id)` shape; the k6 shape (`status=doing`, limit 20) at OFFSET
+  0/1000/10000/40000/100000; and the Todo FE shape (no status, limit 200,
+  OFFSET 0). If a non-loadtest user with task rows exists, it also measures both
+  shapes for the smallest such user to expose any global `status` index scan.
+  The SQL contains only `SELECT`/`EXPLAIN`/`SHOW` statements.
+- It changes no DB/index/app/replicas/pool/guard/PVC/Secret/ConfigMap data and
+  makes no traffic. Before any live sync, stop for the UI check (Rancher
+  `todo-app` Job/logs, Argo `loadtest`, Grafana DB/p95). After copying Job logs
+  to evidence, disarm and prune the db-lab Job separately; keep baseline-08/09
+  Jobs, PVC, Secrets and existing ConfigMaps untouched. This is local
+  preparation only — not yet committed, synced or run.
+
 ## Safe activation / UI stops — future, separate approvals
 
 No command here is permission to execute. Show exact source diff before commit;

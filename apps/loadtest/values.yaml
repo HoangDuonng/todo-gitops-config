@@ -14,6 +14,16 @@ seed:
   jobName: seed-loadtest-tasks-01
   image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
   existingSecret: loadtest-seed-db
+dbLab:
+  # Step04 read-only EXPLAIN/SHOW measurement. Disabled by default; manual
+  # activation only through a reviewed values override + explicit sync after
+  # the UI stop. Never enable together with seed or run. Each execution needs
+  # a new jobName; disarm and prune separately after exporting Job logs.
+  # Uses the dedicated loadtest-seed-db secret (TLS verified, cap 1), not root/app.
+  enabled: false
+  jobName: db-lab-step04-01
+  image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+  existingSecret: loadtest-seed-db
 run:
   # Probe-04 completed cleanly (Job Complete, both containers exit 0) and is
   # disarmed here. Any further run needs a new run ID and explicit UI
