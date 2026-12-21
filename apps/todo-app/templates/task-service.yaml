@@ -4,7 +4,9 @@ metadata:
   name: {{ .Values.taskService.name }}
 spec:
   revisionHistoryLimit: 5
+  {{- if not .Values.taskService.autoscaling.enabled }}
   replicas: {{ .Values.taskService.replicas }}
+  {{- end }}
   minReadySeconds: 5
   strategy:
     type: RollingUpdate

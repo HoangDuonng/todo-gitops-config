@@ -1,0 +1,13 @@
+{{- if .Values.taskService.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.taskService.name }}
+  labels:
+    app: {{ .Values.taskService.name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: {{ .Values.taskService.name }}
+{{- end }}
