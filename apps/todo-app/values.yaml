@@ -121,15 +121,15 @@ taskService:
     limits:
       cpu: 500m
       memory: 128Mi
-  # Step05 Phase A: templates gated off. Enable only in a separate reviewed
-  # change after UI stop; while disabled the Deployment keeps replicas: 3.
+  # Step05 Phase B: enabled after separate UI stop; while disabled the
+  # Deployment keeps replicas: 3.
   autoscaling:
-    enabled: false
+    enabled: true
     minReplicas: 3
     maxReplicas: 6
     targetCPUUtilizationPercentage: 60
   pdb:
-    enabled: false
+    enabled: true
 
 gateway:
   name: gateway
