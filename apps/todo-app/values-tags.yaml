@@ -9,7 +9,8 @@ taskService:
     # Temporary public Docker Hub image while the OCI trial blocks OCIR push.
     # Revert to OCIR repository/tag after the lab; delete the Docker Hub repo.
     repository: docker.io/hoangduonng/todo-task-service
-    tag: a5cb45d
+    # Step06 drill image: guarded crash endpoint. Revert to a5cb45d after.
+    tag: step06-ecf6d1e
 todoFe:
   image:
     tag: b162ab385b13967dead9e216ac9989952b2b1acf
