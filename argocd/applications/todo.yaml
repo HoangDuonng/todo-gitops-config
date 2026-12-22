@@ -17,6 +17,7 @@ spec:
         - values-tags.yaml
         - values-mysql-lab.yaml
         - values-step03.yaml
+        - values-step06-fault.yaml
   destination:
     server: "https://kubernetes.default.svc"
     namespace: todo-app
