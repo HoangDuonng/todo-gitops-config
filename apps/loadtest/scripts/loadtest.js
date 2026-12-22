@@ -9,12 +9,18 @@ import { Counter, Gauge, Rate, Trend } from 'k6/metrics';
 const profile = __ENV.PROFILE || 'baseline';
 const smoke = profile === 'smoke';
 const failure = profile === 'failure';
+const mixed = profile === 'mixed';
 const small = profile === 'probe' || smoke;
-if (!['baseline', 'probe', 'smoke', 'failure'].includes(profile)) throw new Error('Unknown profile');
+if (!['baseline', 'probe', 'smoke', 'failure', 'mixed'].includes(profile)) throw new Error('Unknown profile');
 if (!__ENV.BASE_URL || !__ENV.TEST_EMAIL || !__ENV.TEST_PASSWORD) throw new Error('Missing test configuration');
 if (!__ENV.RUN_ID || !__ENV.CONFIG_REVISION) throw new Error('Missing run provenance');
 const FAILURE_RATE = 200; // iterations/s, proven under SLO at 3 replicas in Step05
-const phases = failure
+const MIXED_READ_RATE = 320; // HTTP requests/s
+const MIXED_WRITE_RATE = 80; // HTTP requests/s (create/update/delete cycle)
+const phases = mixed
+  ? [{ name: 'warmup', from: MIXED_READ_RATE + MIXED_WRITE_RATE, to: MIXED_READ_RATE + MIXED_WRITE_RATE, seconds: 120 },
+     { name: 'steady', from: MIXED_READ_RATE + MIXED_WRITE_RATE, to: MIXED_READ_RATE + MIXED_WRITE_RATE, seconds: 480 }]
+  : failure
   ? [{ name: 'warmup', from: FAILURE_RATE, to: FAILURE_RATE, seconds: 120 },
      { name: 'steady', from: FAILURE_RATE, to: FAILURE_RATE, seconds: 480 }]
   : smoke
@@ -32,32 +38,54 @@ const phases = failure
       { name: '400', from: 400, to: 400, seconds: 120 },
       { name: 'cooldown', from: 400, to: 0, seconds: 60 },
     ];
-const plateaus = failure ? ['steady'] : small ? [phases[0].name] : ['50', '100', '200', '400'];
+const plateaus = failure || mixed ? ['steady'] : small ? [phases[0].name] : ['50', '100', '200', '400'];
 const latency = new Trend('list_latency', true);
 const failed = new Rate('list_failed');
 const started = new Counter('list_started');
 const completed = new Counter('list_completed');
+const writeLatency = new Trend('write_latency', true);
+const writeFailed = new Rate('write_failed');
+const writeActions = new Counter('write_actions');
+const writeCompleted = new Counter('write_completed');
 const scenarioStart = new Gauge('scenario_start_ms');
 const uiHeartbeat = new Gauge('lab_heartbeat');
 const thresholds = { dropped_iterations: ['count==0'] };
 for (const phase of plateaus) {
   thresholds[`list_latency{phase:${phase}}`] = ['p(95)<300'];
   thresholds[`list_failed{phase:${phase}}`] = ['rate<0.01'];
+  if (mixed) {
+    // No production write SLO yet: this is a guard, not a capacity claim.
+    thresholds[`write_latency{phase:${phase}}`] = ['p(95)<1000'];
+    thresholds[`write_failed{phase:${phase}}`] = ['rate<0.01'];
+  }
 }
-const scenario = failure
+const duration = `${phases.reduce((s, p) => s + p.seconds, 0)}s`;
+const scenarios = mixed
   ? {
-      executor: 'constant-arrival-rate', rate: FAILURE_RATE, timeUnit: '1s',
-      duration: `${phases.reduce((s, p) => s + p.seconds, 0)}s`,
-      preAllocatedVUs: 50, maxVUs: 200, gracefulStop: '10s',
+      list_tasks: {
+        executor: 'constant-arrival-rate', rate: MIXED_READ_RATE, timeUnit: '1s', duration,
+        preAllocatedVUs: 100, maxVUs: 200, gracefulStop: '10s', exec: 'readTask',
+      },
+      write_tasks: {
+        executor: 'constant-arrival-rate', rate: MIXED_WRITE_RATE, timeUnit: '1s', duration,
+        preAllocatedVUs: 30, maxVUs: 100, gracefulStop: '10s', exec: 'writeTask',
+      },
     }
   : {
-      executor: 'ramping-arrival-rate', startRate: small ? 2 : 10,
-      timeUnit: '1s', preAllocatedVUs: small ? 2 : 100, maxVUs: small ? 4 : 300,
-      stages: phases.map(p => ({ target: p.to, duration: `${p.seconds}s` })),
-      gracefulStop: '10s',
+      list_tasks: failure
+        ? {
+            executor: 'constant-arrival-rate', rate: FAILURE_RATE, timeUnit: '1s', duration,
+            preAllocatedVUs: 50, maxVUs: 200, gracefulStop: '10s',
+          }
+        : {
+            executor: 'ramping-arrival-rate', startRate: small ? 2 : 10,
+            timeUnit: '1s', preAllocatedVUs: small ? 2 : 100, maxVUs: small ? 4 : 300,
+            stages: phases.map(p => ({ target: p.to, duration: `${p.seconds}s` })),
+            gracefulStop: '10s',
+          },
     };
 export const options = {
-  scenarios: { list_tasks: scenario },
+  scenarios,
   thresholds,
   summaryTrendStats: ['avg', 'min', 'max', 'p(95)', 'p(99)'],
   // No response bodies, tokens, passwords or per-task IDs in exported metrics.
@@ -106,17 +134,23 @@ export function setup() {
   return { token };
 }
 
-export default function (data) {
-  uiHeartbeat.add(Date.now() / 1000);
+function phaseAt(scenarioStartMs) {
   // Tag by iteration dispatch time, not response completion. Boundary-crossing
   // requests retain their original phase. Ramps are never plateau samples.
-  if (__ITER === 0) scenarioStart.add(exec.scenario.startTime);
-  let elapsed = (Date.now() - exec.scenario.startTime) / 1000;
+  let elapsed = (Date.now() - scenarioStartMs) / 1000;
   let phase = 'drain';
   for (const p of phases) {
     if (elapsed < p.seconds) { phase = p.name; break; }
     elapsed -= p.seconds;
   }
+  return phase;
+}
+
+export function readTask(data) {
+  uiHeartbeat.add(Date.now() / 1000);
+  // One anchor only: the write scenario must not add a second scenario start.
+  if (__ITER === 0 && exec.scenario.name === 'list_tasks') scenarioStart.add(exec.scenario.startTime);
+  const phase = phaseAt(exec.scenario.startTime);
   const tags = { phase };
   started.add(1, tags);
   const res = list(data.token, 1 + exec.scenario.iterationInTest % 3);
@@ -126,6 +160,53 @@ export default function (data) {
   completed.add(1, tags);
   check(res, { 'list contract': () => ok }, tags);
 }
+
+// VU-local pool: each VU cycles create → update → delete, so no cross-VU state.
+let writePool = [];
+let writeSeq = 0;
+
+function writeRequest(method, url, body, token, phase, action) {
+  const params = {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    timeout: '10s', tags: { name: `write_${action}`, phase, action },
+  };
+  const res = method === 'POST' ? http.post(url, body, params)
+    : method === 'PATCH' ? http.patch(url, body, params)
+    : http.del(url, null, params);
+  const ok = res.status === 200;
+  writeLatency.add(res.timings.duration, { phase, action });
+  writeFailed.add(!ok, { phase, action });
+  writeActions.add(1, { action });
+  writeCompleted.add(1, { phase, action });
+  check(res, { [`write ${action} contract`]: () => ok }, { phase, action });
+  return { ok, res };
+}
+
+export function writeTask(data) {
+  uiHeartbeat.add(Date.now() / 1000);
+  const phase = phaseAt(exec.scenario.startTime);
+  let action = writeSeq++ % 3;
+  if (action !== 0 && writePool.length === 0) action = 0; // nothing to update/delete yet
+  const base = `${__ENV.BASE_URL}/tasks/v1/tasks`;
+  if (action === 0) {
+    const title = `step06-write-${__ENV.RUN_ID}-${__VU}-${writeSeq}`;
+    const { ok, res } = writeRequest('POST', base,
+      JSON.stringify({ title, description: 'step06 mixed write drill', priority: 'medium' }),
+      data.token, phase, 'create');
+    if (ok) { try { writePool.push(res.json().data); } catch (_) {} }
+  } else if (action === 1) {
+    const id = writePool[writePool.length - 1];
+    writeRequest('PATCH', `${base}/${id}`,
+      JSON.stringify({ title: `step06-write-updated-${__VU}-${writeSeq}`, priority: 'urgent' }),
+      data.token, phase, 'update');
+  } else {
+    const id = writePool[writePool.length - 1];
+    const { ok } = writeRequest('DELETE', `${base}/${id}`, null, data.token, phase, 'delete');
+    if (ok) writePool.pop();
+  }
+}
+
+export default readTask;
 
 export function handleSummary(data) {
   // setup_data carries the bearer token; it must never be persisted or

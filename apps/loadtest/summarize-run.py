@@ -33,7 +33,8 @@ def summarize(directory):
                 last_time = max(last_time, timestamp)
                 if record['metric'] == 'scenario_start_ms':
                     anchors.add(data['value'])
-                elif record['metric'] in ('list_latency', 'list_failed', 'list_started', 'list_completed', 'dropped_iterations'):
+                elif record['metric'] in ('list_latency', 'list_failed', 'list_started', 'list_completed',
+                                           'write_latency', 'write_failed', 'write_completed', 'dropped_iterations'):
                     points.append((record['metric'], timestamp, data['value'], data.get('tags', {})))
     if len(anchors) != 1:
         raise ValueError('Missing/inconsistent scenario start; cannot align plateaus')
@@ -46,7 +47,8 @@ def summarize(directory):
         if phase['name'] in ('warmup', 'cooldown') or phase['name'].startswith('ramp'):
             continue
         latency = []
-        failures, started, completed, dropped = 0, 0, 0, 0
+        write_latency = []
+        failures, write_failures, started, completed, dropped = 0, 0, 0, 0, 0
         for metric, timestamp, value, tags in points:
             # Distribution/cohort: iteration dispatched in this plateau.
             if tags.get('phase') == phase['name']:
@@ -56,16 +58,22 @@ def summarize(directory):
                     failures += value
                 elif metric == 'list_started':
                     started += value
+                elif metric == 'write_latency':
+                    write_latency.append(value)
+                elif metric == 'write_failed':
+                    write_failures += value
             # Actual throughput/drop counts: event occurred in this time window.
             if start <= timestamp < end:
-                if metric == 'list_completed':
+                if metric in ('list_completed', 'write_completed'):
                     completed += value
                 elif metric == 'dropped_iterations' and tags.get('scenario') == 'list_tasks':
                     dropped += value
         covered = max(0, min(end, last_time) - start)
         full_window = last_time >= end
         error_rate = failures / len(latency) if latency else None
+        write_error_rate = write_failures / len(write_latency) if write_latency else None
         p95 = percentile(latency, .95)
+        write_p95 = percentile(write_latency, .95)
         rows.append({
             'phase': phase['name'],
             'start_utc': datetime.fromtimestamp(start, timezone.utc).isoformat(),
@@ -80,8 +88,13 @@ def summarize(directory):
             'p95_ms_dispatch_cohort': p95,
             'p99_ms_dispatch_cohort': percentile(latency, .99),
             'contract_error_rate_dispatch_cohort': error_rate,
+            'write_response_samples': len(write_latency),
+            'write_p95_ms_dispatch_cohort': write_p95,
+            'write_error_rate_dispatch_cohort': write_error_rate,
             'slo': ('NOT_ASSESSED' if not full_window or not latency else
                     'PASS' if p95 < 300 and error_rate < .01 else 'FAIL-SLO'),
+            'write_slo': ('NOT_ASSESSED' if not full_window or not write_latency else
+                          'PASS' if write_p95 < 1000 and write_error_rate < .01 else 'FAIL-SLO'),
         })
     return {
         'run_id': metadata['run_id'], 'config_revision': metadata['revision'],

@@ -149,6 +149,20 @@ class ManifestContracts(unittest.TestCase):
                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
         self.assertNotEqual(unknown.returncode, 0)
 
+    def test_mixed_profile_renders_read_and_write_job(self):
+        common = ('run.enabled=true,results.enabled=true,run.configRevision=review,'
+                  'run.profile=mixed,run.jobName=k6-mixed-01,run.runId=mixed-01')
+        rendered = render(APP, '--set', common + ',run.uiConfirmed=true',
+                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        jobs = [d for d in yaml.safe_load_all(rendered.stdout) if d and d['kind'] == 'Job']
+        self.assertEqual(len(jobs), 1)
+        containers = {c['name']: c for c in jobs[0]['spec']['template']['spec']['containers']}
+        env = {e['name']: e.get('value') for e in containers['k6']['env']}
+        self.assertEqual(env['PROFILE'], 'mixed')
+        self.assertEqual(env['RESULTS_DIR'], '/results/mixed-01')
+        self.assertIn('BASE_URL', env)
+
     def test_fault_injection_endpoint_is_opt_in(self):
         chart = ROOT / 'apps/todo-app'
         common = ['-f', str(chart / 'values-mysql-lab.yaml')]

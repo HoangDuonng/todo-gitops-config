@@ -8,8 +8,8 @@
 {{- if or (not .Values.run.uiConfirmed) (ne (len .Values.safety.nodes) 5) }}
 {{- fail "run requires explicit UI readiness and the five-node safety inventory" }}
 {{- end }}
-{{- if not (has .Values.run.profile (list "probe" "baseline" "startup" "failure")) }}
-{{- fail "use profile probe, baseline, startup or failure" }}
+{{- if not (has .Values.run.profile (list "probe" "baseline" "startup" "failure" "mixed")) }}
+{{- fail "use profile probe, baseline, startup, failure or mixed" }}
 {{- end }}
 {{- if and (eq .Values.run.profile "baseline") (not .Values.run.uiDataVerified) }}
 {{- fail "baseline requires user-confirmed UI data from a probe" }}

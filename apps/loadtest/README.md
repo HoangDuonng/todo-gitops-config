@@ -124,6 +124,16 @@ Measure the 60s window `[t0,t0+60s]` in Grafana/Prometheus: the summary's
 `runId`/`jobName`, the five-node inventory and `run.uiConfirmed=true`; no
 `uiDataVerified` flag is needed because this is not a baseline.
 
+### Mixed read/write profile — Step08 80/20
+
+`run.profile=mixed` runs two `constant-arrival-rate` scenarios for 600s
+(120s `warmup` + 480s `steady`): **320 read/s** (`GET /tasks/v1/tasks`) and
+**80 write/s** (`POST`, `PATCH`, `DELETE` in a per-VU create → update → delete
+cycle), 400 HTTP requests/s total. Writes carry a `step06-write-<runId>-` title
+marker for cleanup. Thresholds: read p95 <300ms and error <1%; write p95 <1s
+and error <1% (a guard, not a production SLO); dropped iterations 0. Use this
+only for the approved Step08 drill, 1–2 short runs, never 24/7.
+
 **Not a guarantee against OOM/node freeze:** normal scrape30s + polling/transport
 and shutdown delay remain; kernel pressure can happen between samples, and both
 containers may be starved together. Keep operator observation/emergency stop and
