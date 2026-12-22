@@ -100,6 +100,10 @@ spec:
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.exporterEndpoint | quote }}
             {{- include "todo-chart.databasePoolEnv" . | nindent 12 }}
+            {{- if .Values.taskService.faultInjection.enabled }}
+            - name: FAULT_INJECTION_ENABLED
+              value: "true"
+            {{- end }}
           resources:
             {{- toYaml .Values.taskService.resources | nindent 12 }}
           lifecycle:

@@ -130,6 +130,9 @@ taskService:
     targetCPUUtilizationPercentage: 60
   pdb:
     enabled: true
+  # Lab-only crash endpoint guard. Keep false outside an approved failure drill.
+  faultInjection:
+    enabled: false
 
 gateway:
   name: gateway

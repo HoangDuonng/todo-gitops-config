@@ -1,0 +1,5 @@
+# Step06 failure drill only. Enables the authenticated /v1/debug/crash endpoint
+# in task-service; include from the todo-app Application only during the drill.
+taskService:
+  faultInjection:
+    enabled: true

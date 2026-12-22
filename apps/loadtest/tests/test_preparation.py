@@ -149,6 +149,22 @@ class ManifestContracts(unittest.TestCase):
                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
         self.assertNotEqual(unknown.returncode, 0)
 
+    def test_fault_injection_endpoint_is_opt_in(self):
+        chart = ROOT / 'apps/todo-app'
+        common = ['-f', str(chart / 'values-mysql-lab.yaml')]
+
+        def task_env(result):
+            docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+            task = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'task-service')
+            return {e['name']: e.get('value') for e in task['spec']['template']['spec']['containers'][0]['env']}
+
+        base = render(chart, *common)
+        self.assertEqual(base.returncode, 0, base.stderr)
+        self.assertNotIn('FAULT_INJECTION_ENABLED', task_env(base))
+        drill = render(chart, *common, '-f', str(chart / 'values-step06-fault.yaml'))
+        self.assertEqual(drill.returncode, 0, drill.stderr)
+        self.assertEqual(task_env(drill)['FAULT_INJECTION_ENABLED'], 'true')
+
     def test_failure_profile_renders_constant_rate_job(self):
         common = ('run.enabled=true,results.enabled=true,run.configRevision=review,'
                   'run.profile=failure,run.jobName=k6-failure-01,run.runId=failure-01')
