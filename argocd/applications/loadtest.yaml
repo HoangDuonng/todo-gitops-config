@@ -10,18 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step08 mixed read/write drill: 320 read + 80 write, manual sync only.
-      # Disarm after the runs; PVC/ConfigMap retained.
+      # Step08 mixed run mixed-01 was safety-stopped (KSM inventory lag after
+      # HPA scale-up) -> INVALID. Disarmed; PVC/ConfigMap retained.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: true
+          enabled: false
           jobName: k6-mixed-01
           runId: mixed-01
           configRevision: "1a7de852a05f1ffbbf4a85d786a01285eea73229"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: mixed
           uiDataVerified: false
         dbLab:
