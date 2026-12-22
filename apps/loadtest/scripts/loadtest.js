@@ -4,13 +4,20 @@ import { check, fail } from 'k6';
 import { Counter, Gauge, Rate, Trend } from 'k6/metrics';
 
 // Smoke is local-only. Probe is a separately approved UI/safety check, not a baseline.
+// Failure is the Step06 fault-injection profile: a constant safe rate so a pod
+// deletion lands inside a steady window instead of a baseline ramp.
 const profile = __ENV.PROFILE || 'baseline';
 const smoke = profile === 'smoke';
-const small = profile !== 'baseline';
-if (!['baseline', 'probe', 'smoke'].includes(profile)) throw new Error('Unknown profile');
+const failure = profile === 'failure';
+const small = profile === 'probe' || smoke;
+if (!['baseline', 'probe', 'smoke', 'failure'].includes(profile)) throw new Error('Unknown profile');
 if (!__ENV.BASE_URL || !__ENV.TEST_EMAIL || !__ENV.TEST_PASSWORD) throw new Error('Missing test configuration');
 if (!__ENV.RUN_ID || !__ENV.CONFIG_REVISION) throw new Error('Missing run provenance');
-const phases = smoke
+const FAILURE_RATE = 200; // iterations/s, proven under SLO at 3 replicas in Step05
+const phases = failure
+  ? [{ name: 'warmup', from: FAILURE_RATE, to: FAILURE_RATE, seconds: 120 },
+     { name: 'steady', from: FAILURE_RATE, to: FAILURE_RATE, seconds: 480 }]
+  : smoke
   ? [{ name: '10', from: 2, to: 2, seconds: 3 }]
   : profile === 'probe' ? [{ name: 'probe', from: 2, to: 2, seconds: 60 }]
   : [
@@ -25,7 +32,7 @@ const phases = smoke
       { name: '400', from: 400, to: 400, seconds: 120 },
       { name: 'cooldown', from: 400, to: 0, seconds: 60 },
     ];
-const plateaus = small ? [phases[0].name] : ['50', '100', '200', '400'];
+const plateaus = failure ? ['steady'] : small ? [phases[0].name] : ['50', '100', '200', '400'];
 const latency = new Trend('list_latency', true);
 const failed = new Rate('list_failed');
 const started = new Counter('list_started');
@@ -37,15 +44,20 @@ for (const phase of plateaus) {
   thresholds[`list_latency{phase:${phase}}`] = ['p(95)<300'];
   thresholds[`list_failed{phase:${phase}}`] = ['rate<0.01'];
 }
-export const options = {
-  scenarios: {
-    list_tasks: {
+const scenario = failure
+  ? {
+      executor: 'constant-arrival-rate', rate: FAILURE_RATE, timeUnit: '1s',
+      duration: `${phases.reduce((s, p) => s + p.seconds, 0)}s`,
+      preAllocatedVUs: 50, maxVUs: 200, gracefulStop: '10s',
+    }
+  : {
       executor: 'ramping-arrival-rate', startRate: small ? 2 : 10,
       timeUnit: '1s', preAllocatedVUs: small ? 2 : 100, maxVUs: small ? 4 : 300,
       stages: phases.map(p => ({ target: p.to, duration: `${p.seconds}s` })),
       gracefulStop: '10s',
-    },
-  },
+    };
+export const options = {
+  scenarios: { list_tasks: scenario },
   thresholds,
   summaryTrendStats: ['avg', 'min', 'max', 'p(95)', 'p(99)'],
   // No response bodies, tokens, passwords or per-task IDs in exported metrics.

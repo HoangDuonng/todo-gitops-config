@@ -110,6 +110,20 @@ five-node inventory and `run.uiConfirmed=true` after the UI stop;
 - After the result, disarm and prune the startup-check Job separately like any
   other run; never reuse its `runId` for probe/baseline.
 
+### Failure-test profile — constant 200 iterations/s for Step06
+
+`run.profile=failure` is the fault-injection profile for Step06 only. It uses
+`constant-arrival-rate` at **200 iterations/s** (the rate proven under SLO in
+Step05) for **600s**: a 120s stabilization window tagged `warmup`, then 480s
+tagged `steady`. 50 preallocated / 200 max VUs. The operator deletes exactly one
+`task-service` pod inside `steady`, after the UI is open and the rate is stable;
+PDB does not cover a direct pod deletion because it bypasses the Eviction API.
+Measure the 60s window `[t0,t0+60s]` in Grafana/Prometheus: the summary's
+`steady` row is the whole phase, not that 60s window. The chart still requires
+`run.enabled=true`, `results.enabled=true`, `exportEnabled=false`, a new
+`runId`/`jobName`, the five-node inventory and `run.uiConfirmed=true`; no
+`uiDataVerified` flag is needed because this is not a baseline.
+
 **Not a guarantee against OOM/node freeze:** normal scrape30s + polling/transport
 and shutdown delay remain; kernel pressure can happen between samples, and both
 containers may be starved together. Keep operator observation/emergency stop and
