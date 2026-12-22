@@ -64,7 +64,23 @@ def query(base, selector, max_age):
             return result
 
 
-def evaluate(nodes, resources, database, config):
+def inventory_grace_exceeded(missing_since, missing, now, grace):
+    """Bound KSM inventory lag for containers that just appeared (HPA scale-up).
+
+    This only delays the inventory/OOM-presence verdict; memory-limit, OOM-event,
+    node, disk and DB checks still run every iteration.
+    """
+    for key in list(missing_since):
+        if key not in missing:
+            missing_since.pop(key)
+    for key in missing:
+        since = missing_since.setdefault(key, now)
+        if now - since > grace:
+            return key
+    return None
+
+
+def evaluate(nodes, resources, database, config, inventory_missing_since=None, now=None, inventory_grace=0):
     def series(source, metric):
         rows = source.get(metric, [])
         if not rows:
@@ -105,14 +121,21 @@ def evaluate(nodes, resources, database, config):
         raise Unsafe('Missing Kubernetes memory limits')
     oom = {tuple(r[0].get(k, '') for k in ('namespace', 'pod', 'container')): r[1]
            for r in series(resources, 'container_oom_events_total')}
+    missing_inventory = set()
     for labels, used, _ in series(resources, 'container_memory_working_set_bytes'):
         key = tuple(labels.get(k, '') for k in ('namespace', 'pod', 'container'))
         if key not in inventory or key not in oom:
-            raise Unsafe('Missing container inventory/OOM signal')
+            missing_inventory.add(key)
         # Fresh KSM inventory with no memory resource limit means unbounded.
         # Such a container is protected only by node headroom, not a fake cap.
         if limits.get(key, 0) > 0 and used >= .85 * limits[key]:
             raise Unsafe('/'.join(key) + ': memory >=85% limit')
+    if inventory_missing_since is not None:
+        exceeded = inventory_grace_exceeded(inventory_missing_since, missing_inventory, now, inventory_grace)
+        if exceeded is not None:
+            raise Unsafe('Missing container inventory/OOM signal: ' + '/'.join(exceeded))
+    elif missing_inventory:
+        raise Unsafe('Missing container inventory/OOM signal')
     # Conservative: any visible OOM history blocks a run until explicitly investigated.
     if any(r[1] > 0 for r in series(resources, 'container_oom_events_total')):
         raise Unsafe('Container OOM event visible')
@@ -153,6 +176,8 @@ def main():
     heartbeat_grace = float(os.environ.get('WATCHDOG_HEARTBEAT_GRACE_SECONDS', '45'))
     cpu_verified = False
     previous_cpu = None
+    inventory_missing_since = {}
+    inventory_grace = float(os.environ.get('WATCHDOG_INVENTORY_GRACE_SECONDS', '60'))
     # KSM (kube-state-metrics) scrapes every 30s. Wait one scrape window so
     # this run's new pod is visible in kube_pod_container_info before the
     # inventory check; k6 still waits for /control/ready, so no load starts.
@@ -172,7 +197,8 @@ def main():
             # delayed cAdvisor housekeeping timestamp is not a false stop.
             resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|ingress-nginx|kube-system",container!="",container!="POD"}', 90)
             database = query(base, '{__name__=~"mysql_up|mysql_global_status_threads_connected|mysql_global_variables_max_connections",db_system="todo-mysql-lab"}', 45)
-            evaluate(nodes, resources, database, config)
+            evaluate(nodes, resources, database, config,
+                     inventory_missing_since, time.monotonic(), inventory_grace)
             cpu = [r for r in resources.get('container_cpu_usage_seconds_total', [])
                    if r[0].get('namespace') == 'todo-app' and r[0].get('pod') == 'mysql-0'
                    and r[0].get('container') == 'mysql']

@@ -82,6 +82,10 @@ is added to the watchdog. It queries the internal Prometheus read-only.
   the freshness window (45s node/DB, 90s container), query/poll time and margin. No API load runs
   during this wait. Missing ready still exits97; timeout is identified separately
   in supervisor-stop.json and container logs. A guard stop remains immediate.
+- New containers from an HPA scale-up can lag KSM inventory by one scrape
+  (30s). The watchdog grants `WATCHDOG_INVENTORY_GRACE_SECONDS` (default 60)
+  only for the inventory/OOM-presence verdict; memory-limit, OOM-event, node,
+  disk and DB checks still run every iteration.
 - Keep the actual k6 exit in `exit-code.txt`; supervisor/guard safety failure is
   exit97 and a separate `supervisor-stop.json` / `safety-stop.json`. A safety stop
   makes the report INVALID even if k6 exited0. A failed preflight has no fabricated
