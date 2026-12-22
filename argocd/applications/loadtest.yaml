@@ -10,12 +10,12 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step08 mixed-02 complete: run disarmed, read-only reader enabled to
-      # copy summary.json. Remove the reader after copy; keep PVC.
+      # Step08 mixed-02 complete: summary.json copied, run and reader
+      # disarmed. PVC/ConfigMap retained; Job/Pod pruned separately.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-mixed-02
