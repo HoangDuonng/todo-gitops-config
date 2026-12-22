@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step06 failure drill complete: summary.json copied, run and reader
-      # disarmed. PVC/ConfigMap retained; Job/Pod pruned separately.
+      # Step08 mixed read/write drill: 320 read + 80 write, manual sync only.
+      # Disarm after the runs; PVC/ConfigMap retained.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-failure-01
-          runId: failure-01
-          configRevision: "29fe4ec6b7b63e3967f4bddf2c0173a59740a877"
-          uiConfirmed: false
-          profile: failure
+          enabled: true
+          jobName: k6-mixed-01
+          runId: mixed-01
+          configRevision: "1a7de852a05f1ffbbf4a85d786a01285eea73229"
+          uiConfirmed: true
+          profile: mixed
           uiDataVerified: false
         dbLab:
           # Step04 read-only EXPLAIN/SHOW measurement (one shot, no traffic).
