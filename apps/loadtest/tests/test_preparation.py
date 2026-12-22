@@ -149,21 +149,39 @@ class ManifestContracts(unittest.TestCase):
                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
         self.assertNotEqual(unknown.returncode, 0)
 
-    def test_pool_opt_in_preserves_three_replicas_and_rejects_trace(self):
+    def test_pool_opt_in_preserves_replica_contract_and_rejects_trace(self):
         chart = ROOT / 'apps/todo-app'
         common = ['-f', str(chart / 'values-mysql-lab.yaml')]
         base = render(chart, *common)
+        self.assertEqual(base.returncode, 0, base.stderr)
         candidate = render(chart, *common, '-f', str(chart / 'values-step03.yaml'))
         self.assertEqual(candidate.returncode, 0, candidate.stderr)
         for result, enabled in ((base, False), (candidate, True)):
-            for doc in yaml.safe_load_all(result.stdout):
-                if not doc or doc['kind'] != 'Deployment' or doc['metadata']['name'] not in ('auth-service', 'user-service', 'task-service'):
-                    continue
-                self.assertEqual(doc['spec']['replicas'], 3)
-                env = {v['name']: v.get('value') for v in doc['spec']['template']['spec']['containers'][0]['env']}
+            docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+            deployments = {doc['metadata']['name']: doc for doc in docs if doc['kind'] == 'Deployment'}
+            for name in ('auth-service', 'user-service'):
+                self.assertEqual(deployments[name]['spec']['replicas'], 3)
+            # HPA owns task-service replicas; the Deployment must omit the field
+            # so Helm/Argo reconciliation cannot fight the autoscaler.
+            self.assertNotIn('replicas', deployments['task-service']['spec'])
+            hpa = next(doc for doc in docs if doc['kind'] == 'HorizontalPodAutoscaler')
+            self.assertEqual((hpa['metadata']['name'], hpa['spec']['minReplicas'], hpa['spec']['maxReplicas']),
+                             ('task-service', 3, 6))
+            metric = hpa['spec']['metrics'][0]['resource']
+            self.assertEqual((metric['name'], metric['target']['type'], metric['target']['averageUtilization']),
+                             ('cpu', 'Utilization', 60))
+            for name in ('auth-service', 'user-service', 'task-service'):
+                env = {v['name']: v.get('value') for v in deployments[name]['spec']['template']['spec']['containers'][0]['env']}
                 self.assertEqual('DB_MAX_CONN' in env, enabled)
                 if enabled:
                     self.assertEqual((env['LOG_LEVEL'], env['DB_MAX_CONN'], env['DB_MAX_IDE_CONN']), ('info', '6', '3'))
+        static = render(chart, *common, '--set', 'taskService.autoscaling.enabled=false')
+        self.assertEqual(static.returncode, 0, static.stderr)
+        static_docs = [doc for doc in yaml.safe_load_all(static.stdout) if doc]
+        self.assertNotIn('HorizontalPodAutoscaler', [doc['kind'] for doc in static_docs])
+        static_task = next(doc for doc in static_docs
+                           if doc['kind'] == 'Deployment' and doc['metadata']['name'] == 'task-service')
+        self.assertEqual(static_task['spec']['replicas'], 3)
         self.assertNotEqual(render(chart, '--set', 'databasePool.enabled=true,databasePool.logLevel=trace').returncode, 0)
 
 
