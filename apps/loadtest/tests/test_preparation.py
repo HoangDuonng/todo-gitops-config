@@ -149,6 +149,22 @@ class ManifestContracts(unittest.TestCase):
                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
         self.assertNotEqual(unknown.returncode, 0)
 
+    def test_failure_profile_renders_constant_rate_job(self):
+        common = ('run.enabled=true,results.enabled=true,run.configRevision=review,'
+                  'run.profile=failure,run.jobName=k6-failure-01,run.runId=failure-01')
+        rendered = render(APP, '--set', common + ',run.uiConfirmed=true',
+                          '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        jobs = [d for d in yaml.safe_load_all(rendered.stdout) if d and d['kind'] == 'Job']
+        self.assertEqual(len(jobs), 1)
+        containers = {c['name']: c for c in jobs[0]['spec']['template']['spec']['containers']}
+        env = {e['name']: e.get('value') for e in containers['k6']['env']}
+        self.assertEqual(env['PROFILE'], 'failure')
+        self.assertEqual(env['RESULTS_DIR'], '/results/failure-01')
+        self.assertIn('BASE_URL', env)
+        missing_ui = render(APP, '--set', common, '--set-json', 'safety.nodes=' + json.dumps(NODES))
+        self.assertNotEqual(missing_ui.returncode, 0)
+
     def test_pool_opt_in_preserves_replica_contract_and_rejects_trace(self):
         chart = ROOT / 'apps/todo-app'
         common = ['-f', str(chart / 'values-mysql-lab.yaml')]
