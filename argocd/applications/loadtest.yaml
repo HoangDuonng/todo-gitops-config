@@ -10,18 +10,18 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step08 mixed run mixed-01 was safety-stopped (KSM inventory lag after
-      # HPA scale-up) -> INVALID. Disarmed; PVC/ConfigMap retained.
+      # Step08 mixed run 2 after bounded KSM inventory grace (PR #27).
+      # Manual sync only; disarm after the run.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-mixed-01
-          runId: mixed-01
-          configRevision: "1a7de852a05f1ffbbf4a85d786a01285eea73229"
-          uiConfirmed: false
+          enabled: true
+          jobName: k6-mixed-02
+          runId: mixed-02
+          configRevision: "286dc6fff7fff6c62b6cd71c77bad56caa1f6c7b"
+          uiConfirmed: true
           profile: mixed
           uiDataVerified: false
         dbLab:
