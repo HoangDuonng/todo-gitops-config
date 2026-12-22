@@ -10,18 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Evidence copied from the read-only results reader; export disarmed.
-      # The disposable reader Pod is deleted manually; PVC/Jobs are retained.
+      # Step05 HPA rerun hpa-01: user-approved with dashboards open; same
+      # measured config as baseline-08/09 (same configRevision); no changes
+      # during this run. PVC retained, export disarmed.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-baseline-09
-          runId: baseline-09
+          enabled: true
+          jobName: k6-hpa-01
+          runId: hpa-01
           configRevision: "f30e29eca2e7ebaf21180826f2942b4e24f51f66"
-          uiConfirmed: false
+          uiConfirmed: true
           profile: baseline
           uiDataVerified: true
         dbLab:
