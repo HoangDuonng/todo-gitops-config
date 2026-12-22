@@ -399,6 +399,19 @@ fi
         self.assertFalse(expired(245, 100, 200, 45))
         self.assertTrue(expired(246, 100, 200, 45))
 
+    def test_inventory_grace_is_bounded_and_clears(self):
+        spec = importlib.util.spec_from_file_location('watchdog', APP / 'scripts/watchdog.py')
+        watchdog = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(watchdog)
+        check = watchdog.inventory_grace_exceeded
+        key = ('todo-app', 'new-pod', 'task-service')
+        state = {}
+        self.assertIsNone(check(state, {key}, 100, 60))
+        self.assertIsNone(check(state, {key}, 159, 60))
+        self.assertEqual(check(state, {key}, 161, 60), key)
+        self.assertIsNone(check(state, set(), 162, 60))
+        self.assertEqual(state, {})
+
     def test_gate_stop_and_stale_data_over_http(self):
         # Test the watchdog process's external contract, not its helper calls.
         state = {'fault': None, 'ready': False}

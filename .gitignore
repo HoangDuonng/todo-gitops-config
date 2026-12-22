@@ -4,3 +4,7 @@
 # Ignore Helm dependency tarballs and directories
 **/charts/*.tgz
 **/charts/
+
+# Ignore Python bytecode
+__pycache__/
+*.pyc
