@@ -10,12 +10,12 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step06 failure drill complete: run disarmed, read-only results reader
-      # enabled to copy summary.json. Remove the reader after copy; keep PVC.
+      # Step06 failure drill complete: summary.json copied, run and reader
+      # disarmed. PVC/ConfigMap retained; Job/Pod pruned separately.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-failure-01
