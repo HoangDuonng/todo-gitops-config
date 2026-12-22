@@ -10,19 +10,19 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step05 HPA rerun hpa-01: user-approved with dashboards open; same
-      # measured config as baseline-08/09 (same configRevision); no changes
-      # during this run. PVC retained, export disarmed.
+      # Step05 HPA hpa-01 complete: run disarmed, read-only results reader
+      # enabled to copy summary.json. Disable export and remove the reader
+      # after copy; Job/Pod and PVC are retained.
       values: |
         results:
           enabled: true
-          exportEnabled: false
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-hpa-01
           runId: hpa-01
           configRevision: "f30e29eca2e7ebaf21180826f2942b4e24f51f66"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
           uiDataVerified: true
         dbLab:
