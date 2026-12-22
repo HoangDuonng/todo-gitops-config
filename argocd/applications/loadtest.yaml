@@ -10,20 +10,20 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step05 HPA hpa-01 evidence copied from read-only results reader; run and
-      # export disarmed. PVC/ConfigMap retained; Job/Pod pruned separately.
+      # Step06 failure drill: constant 200 iters/s, manual sync only.
+      # Disarm after the run; PVC/ConfigMap retained.
       values: |
         results:
           enabled: true
           exportEnabled: false
         run:
-          enabled: false
-          jobName: k6-hpa-01
-          runId: hpa-01
-          configRevision: "f30e29eca2e7ebaf21180826f2942b4e24f51f66"
-          uiConfirmed: false
-          profile: baseline
-          uiDataVerified: true
+          enabled: true
+          jobName: k6-failure-01
+          runId: failure-01
+          configRevision: "29fe4ec6b7b63e3967f4bddf2c0173a59740a877"
+          uiConfirmed: true
+          profile: failure
+          uiDataVerified: false
         dbLab:
           # Step04 read-only EXPLAIN/SHOW measurement (one shot, no traffic).
           # Disarmed after capturing logs; each rerun needs a fresh jobName.
