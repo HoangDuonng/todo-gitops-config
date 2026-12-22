@@ -10,13 +10,12 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step05 HPA hpa-01 complete: run disarmed, read-only results reader
-      # enabled to copy summary.json. Disable export and remove the reader
-      # after copy; Job/Pod and PVC are retained.
+      # Step05 HPA hpa-01 evidence copied from read-only results reader; run and
+      # export disarmed. PVC/ConfigMap retained; Job/Pod pruned separately.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-hpa-01
