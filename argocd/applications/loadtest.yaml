@@ -10,20 +10,20 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step09: verify Todo API traffic through the internal NGF Service.
-      # Manual sync only, after the operator confirms the viewing window.
+      # Step09: run complete. Disarm k6 and export results read-only.
+      # Sync without prune until the evidence has been copied and verified.
       values: |
         results:
           enabled: true
-          exportEnabled: false
+          exportEnabled: true
         run:
-          enabled: true
+          enabled: false
           jobName: k6-gateway-01
           runId: gateway-01
           configRevision: "c02f7b8e6ba5f23bbdb3eace90f59b20eba4c72b"
-          uiConfirmed: true
+          uiConfirmed: false
           profile: baseline
-          uiDataVerified: true
+          uiDataVerified: false
         dbLab:
           # Step04 read-only EXPLAIN/SHOW measurement (one shot, no traffic).
           # Disarmed after capturing logs; each rerun needs a fresh jobName.
