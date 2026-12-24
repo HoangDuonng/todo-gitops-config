@@ -1,0 +1,22 @@
+nginxGateway:
+  gatewayClassName: nginx
+  nodeSelector:
+    workload: infrastructure
+
+nginx:
+  kind: daemonSet
+  service:
+    type: ClusterIP
+  pod:
+    tolerations:
+      - operator: Exists
+  container:
+    hostPorts:
+      - port: 80
+        containerPort: 80
+      - port: 443
+        containerPort: 443
+  serviceMonitor:
+    enable: true
+    labels:
+      release: prometheus-monitoring

@@ -1,0 +1,8 @@
+# Keep ingress-nginx on the public ports until the new routes pass smoke tests.
+nginx:
+  container:
+    hostPorts:
+      - port: 8080
+        containerPort: 80
+      - port: 8443
+        containerPort: 443
