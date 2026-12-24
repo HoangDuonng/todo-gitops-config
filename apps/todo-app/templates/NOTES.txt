@@ -1,8 +1,7 @@
-1. Get the application URL by running these commands:
-{{- if .Values.ingress.className }}
-  kubectl get ingress todo-ingress --namespace {{ .Release.Namespace }}
-  echo "Visit the application via the Ingress external IP."
-{{- else }}
-  echo "Visit http://127.0.0.1:8080 to access the Frontend"
-  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ .Values.todoFe.name }} 8080:80
+Check the Todo HTTPRoute and its Gateway:
+  kubectl -n {{ .Release.Namespace }} get httproute todo-http -o yaml
+  kubectl -n {{ .Values.httpRoute.gatewayNamespace }} get gateway {{ .Values.httpRoute.gatewayName }}
+Visit the Gateway's HTTP entrypoint (the OCI master public IP on port 80 after cutover).
+{{- if .Values.ingress.enabled }}
+The legacy Ingress remains active for parallel verification and rollback.
 {{- end }}
