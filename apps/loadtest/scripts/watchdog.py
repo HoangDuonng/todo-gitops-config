@@ -195,7 +195,7 @@ def main():
             # container sample can legitimately be ~50s old. Keep 45s for the
             # node and DB queries, but bound the container query at 90s so one
             # delayed cAdvisor housekeeping timestamp is not a false stop.
-            resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|ingress-nginx|kube-system",container!="",container!="POD"}', 90)
+            resources = query(base, '{__name__=~"container_memory_working_set_bytes|kube_pod_container_resource_limits|kube_pod_container_info|container_oom_events_total|container_cpu_usage_seconds_total",namespace=~"todo-app|loadtest|monitoring|nginx-gateway|kube-system",container!="",container!="POD"}', 90)
             database = query(base, '{__name__=~"mysql_up|mysql_global_status_threads_connected|mysql_global_variables_max_connections",db_system="todo-mysql-lab"}', 45)
             evaluate(nodes, resources, database, config,
                      inventory_missing_since, time.monotonic(), inventory_grace)

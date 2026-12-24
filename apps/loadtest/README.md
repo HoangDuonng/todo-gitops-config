@@ -1,5 +1,7 @@
 # Step 03 preparation — local candidate, no live approval
 
+**OCI Gateway API migration:** For runs after cutover, k6 uses `http://gateway-nginx.nginx-gateway.svc.cluster.local` through Todo's `HTTPRoute`. `collect-metrics.ps1` exports NGF OSS gateway-wide request counts/rate and connection counts; use k6 for Todo latency and errors. The ingress-nginx queries and results described in earlier lab runs are historical. See the [cutover runbook](../../platform/nginx-gateway-fabric/README.md). The migration does not arm a run.
+
 Baseline question: what **end-to-end** list-task throughput meets p95 <300ms
 and contract error rate <1%, with fixed 3 replicas and the same 50k-task dataset?
 No HPA/PDB, index/query/app-code changes or Step 04. `RPS/3` is a normalized
@@ -339,10 +341,9 @@ custom list metrics. Token field is **expire_in**, not expired_in.
 - `collect-metrics.ps1` exports full Prometheus query_range responses, queries,
   window/config/time, step30s. CPU/throttle rates use rolling2m, not instantaneous
   values; range queries cannot create resolution above scrape30s. Preserve raw
-  ingress counters/buckets. k6 cohort percentiles and rolling ingress histograms
-  have different semantics, so do not equate them numerically.
+  NGF counters. They cover the shared data plane and cannot isolate the k6 cohort.
 - For each plateau attach offered/achieved/dropped, p95/p99/contract error,
-  auth/user/task/gateway/ingress/generator CPU/RAM/throttle, DB CPU/connections/max,
+  auth/user/task/Tyk/NGF/generator CPU/RAM/throttle, DB CPU/connections/max,
   replica/Ready counts, node memory/disk and control-plane status. Record missing
   signals explicitly. Global SQL metrics cannot prove query latency or pool wait.
 - `VALID/INVALID` is a human-reviewed measurement gate, separate from SLO.

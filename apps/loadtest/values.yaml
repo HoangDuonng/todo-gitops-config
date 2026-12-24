@@ -43,8 +43,8 @@ run:
   uiDataVerified: false
   image: grafana/k6:0.54.0
   existingSecret: loadtest-credentials
-  # In-cluster ingress, not direct Tyk/task and not the external public IP.
-  baseUrl: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
+  # In-cluster NGF data plane, not direct Tyk/task or the public IP.
+  baseUrl: http://gateway-nginx.nginx-gateway.svc.cluster.local
   resources:
     requests:
       cpu: 200m
