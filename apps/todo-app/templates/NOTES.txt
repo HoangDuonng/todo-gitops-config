@@ -2,6 +2,3 @@ Check the Todo HTTPRoute and its Gateway:
   kubectl -n {{ .Release.Namespace }} get httproute todo-http -o yaml
   kubectl -n {{ .Values.httpRoute.gatewayNamespace }} get gateway {{ .Values.httpRoute.gatewayName }}
 Visit the Gateway's HTTP entrypoint (the OCI master public IP on port 80 after cutover).
-{{- if .Values.ingress.enabled }}
-The legacy Ingress remains active for parallel verification and rollback.
-{{- end }}
