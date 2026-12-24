@@ -165,9 +165,17 @@ todoFe:
       memory: 64Mi
 
 ingress:
+  # Keep the existing route during OCI parallel verification and rollback.
+  # Remove this template and block in the cleanup revision after cutover.
+  enabled: true
   className: nginx
   annotations:
     kubernetes.io/ingress.class: "nginx"
+
+httpRoute:
+  gatewayName: gateway
+  gatewayNamespace: nginx-gateway
+  listener: http
 
 tempo:
   enabled: true
