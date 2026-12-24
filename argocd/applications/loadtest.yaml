@@ -10,12 +10,12 @@ spec:
     targetRevision: main
     path: apps/loadtest
     helm:
-      # Step09: run complete. Disarm k6 and export results read-only.
-      # Sync without prune until the evidence has been copied and verified.
+      # Step09: gateway-01 evidence exported. Keep the PVC and prune only
+      # the completed Job and the temporary read-only reader.
       values: |
         results:
           enabled: true
-          exportEnabled: true
+          exportEnabled: false
         run:
           enabled: false
           jobName: k6-gateway-01
